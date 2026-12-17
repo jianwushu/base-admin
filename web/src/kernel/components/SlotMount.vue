@@ -11,5 +11,10 @@ const components = computed(() => getSlotLoaders(props.name).map((loader) => def
 </script>
 
 <template>
-  <component :is="Comp" v-for="(Comp, idx) in components" :key="idx" :payload="payload" />
+  <component
+    :is="Comp"
+    v-for="(Comp, idx) in components"
+    :key="idx"
+    v-bind="payload !== undefined ? { payload } : {}"
+  />
 </template>

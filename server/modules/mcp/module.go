@@ -1,6 +1,10 @@
 package mcp
 
 import (
+	"fmt"
+	"strings"
+
+	coreapi "base-admin/modules/core/api"
 	"base-admin/modules/mcp/api"
 	"base-admin/modules/mcp/locales"
 	"base-admin/pkg/appkit/boot"
@@ -9,12 +13,19 @@ import (
 )
 
 type Module struct {
-	svc *Service
-	h   *handler
-	k   *boot.Kernel
+	svc     *Service
+	h       *handler
+	k       *boot.Kernel
+	userDir coreapi.UserDirectory
 }
 
-func New() *Module { return &Module{} }
+func New(userDirs ...coreapi.UserDirectory) *Module {
+	var userDir coreapi.UserDirectory
+	if len(userDirs) > 0 {
+		userDir = userDirs[0]
+	}
+	return &Module{userDir: userDir}
+}
 
 func (m *Module) Name() string        { return "mcp" }
 func (m *Module) DependsOn() []string { return []string{"core"} }
@@ -31,13 +42,17 @@ func (m *Module) Setup(k *boot.Kernel) error {
 	if err := k.Config.Section("mcp", &cfg); err != nil {
 		return err
 	}
-	m.svc = NewService(k, cfg)
+	if ep := strings.TrimSpace(cfg.PublicEndpoint); ep != "" &&
+		!strings.HasPrefix(ep, "http://") && !strings.HasPrefix(ep, "https://") {
+		return fmt.Errorf("mcp.publicEndpoint 必须以 http:// 或 https:// 开头")
+	}
+	m.svc = NewService(k, cfg, m.userDir)
 	m.h = newHandler(m.svc)
 
 	k.Ext.Capability.Add(m.Name(), func() map[string]any {
 		return map[string]any{
 			"mcp": map[string]any{
-				"endpoint": "/mcp",
+				"endpoint": m.svc.PublicEndpoint(),
 				"protocol": mcpProtocolVersion,
 			},
 		}
@@ -54,7 +69,7 @@ func (m *Module) Schema() schema.Requirement {
 		Tables: []schema.TableSpec{
 			{
 				Name:    "mcp_token",
-				Columns: []string{"id", "user_id", "name", "token_prefix", "token_hash", "allow_write", "allowed_tools", "allowed_perms", "status"},
+				Columns: []string{"id", "user_id", "name", "token_prefix", "token_hash", "allow_write", "max_sensitivity", "allowed_tools", "allowed_perms", "status"},
 				Tenant:  true,
 			},
 		},
@@ -64,6 +79,9 @@ func (m *Module) Schema() schema.Requirement {
 func (m *Module) Routes(r *boot.Router) {
 	// 外部 AI Agent 接入点（Streamable HTTP，经过 DBScope 中间件并在 handler 内完成 Bearer JWT/PAT 认证）
 	r.Root.POST("/mcp", m.k.Ext.DBScope.Get().WrapMiddleware(), m.h.handleMCP)
+	// 客户端可能发起 GET 探测 SSE 流或 DELETE 终止会话，按规范返回 405 / 204 而非 404
+	r.Root.GET("/mcp", m.h.handleMCPMethodNotAllowed)
+	r.Root.DELETE("/mcp", m.h.handleMCPDelete)
 
 	g := r.Authed.Group("/mcp")
 	g.GET("/tools", r.Perm(PermTokenSelf), m.h.listRegisteredTools)

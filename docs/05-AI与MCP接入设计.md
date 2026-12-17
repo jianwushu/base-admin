@@ -16,7 +16,7 @@
    - 内核 `pkg/appkit/ext` 新增多槽扩展点 `AgentTool` / `AgentResource`（零第三方重依赖）；
    - `server/modules/mcp` 为**可选模块**，在 `registry.go` 注册即启用；未注册时各模块声明的 Tool 仅作元数据收集，不暴露 `/mcp` 端点、零运行开销。
 3. **业务权限与租户隔离零重写**
-   - 不另起一套 Agent 独立 RBAC；MCP Tool 直接复用 `perms.go` 权限码，执行时走完整认证、租户 `DBScope`（RLS）与 `authz.DataScope` 链，业务 Service 零改动。
+   - 不另起一套 Agent 独立 RBAC；MCP Tool 直接复用 `perms.go` 权限码，执行时走完整认证、租户上下文（GORM 回调自动隔离 `tenant_id`）与 `authz.DataScope` 链，业务 Service 零改动。
 
 ---
 
@@ -29,7 +29,7 @@ flowchart TB
     MCP --> PIPE["统一执行管线<br/>Auth → Tenant DBScope → Authz Scope → Risk Check → OperLog"]
     PIPE --> REG["pkg/appkit/ext<br/>AgentTool / AgentResource 扩展点"]
     REG --> CORE["core 模块 Tool<br/>(用户/部门/字典/日志只读查询)"]
-    REG --> BIZ["notice / 业务模块 Tool<br/>(查询 / 受控写入)"]
+    REG --> BIZ["core（notice）/ 业务模块 Tool<br/>(查询 / 受控写入)"]
 ```
 
 ---
@@ -52,12 +52,12 @@ flowchart TB
      - `mcp:call`：允许通过 MCP 协议调用工具（无此权限的角色即使持有 JWT 也无法调用 `/mcp`）；
      - `mcp:token:self`：允许用户为自己签发/吊销个人 PAT；
      - `mcp:token:manage`：允许管理员管理全员及服务账号的 PAT。
-   - **PAT 令牌级收窄（最小权限）**：签发 PAT 时可配置 `allowWrite`（默认 `false`，只读）、`allowedTools`（工具白名单，空表示不额外限制）、`allowedPerms`（权限码子集）与 `expiresAt`。
+   - **PAT 令牌级收窄（最小权限）**：签发 PAT 时可配置 `allowWrite`（默认 `false`，只读）、`maxSensitivity`（最高敏感级别 `S0/S1/S2`，默认 `S1`，禁止 `S3`）、`allowedTools`（工具白名单，空表示不额外限制）、`allowedPerms`（权限码子集，支持 `*`）与 `expiresAt`。
 
 所有 MCP 调用的最终生效权限统一遵循：
 
 ```text
-实际生效权限 = 归属账号的普通 RBAC 权限（功能 + 数据 + 租户 RLS）
+实际生效权限 = 归属账号的普通 RBAC 权限（功能 + 数据 + 租户隔离）
              ∩ MCP 准入（mcp:call + Tool 风险等级策略）
              ∩ PAT 令牌收窄范围（若使用 PAT）
 ```
@@ -132,7 +132,7 @@ server/modules/mcp/
 
 ### 5.2 MCP 传输协议（Streamable HTTP）
 
-- 暴露单一端点 `POST /mcp`（兼容 MCP 2025-03+ Streamable HTTP 规范，无状态 JSON-RPC 2.0，天然支持集群部署与反向代理）。
+- 暴露单一端点 `POST /mcp`（兼容 MCP 2025-03+ Streamable HTTP 规范，无状态 JSON-RPC 2.0，天然支持集群部署与反向代理）。前端不代理 MCP 协议请求，外部 Agent 直连后端；后端可通过 `mcp.publicEndpoint` 配置前端展示的直连绝对地址。
 - 支持核心方法：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`。
 - 认证头：`Authorization: Bearer <JWT 或 ba_pat_xxx>`，与现有认证体系风格统一。
 - 若启用租户模块，PAT 在创建时归属当前租户；认证时先通过哈希解析所属租户与 `user_id`，再进入 `DBScope` 租户会话。
@@ -189,4 +189,4 @@ CREATE INDEX IF NOT EXISTS idx_mcp_token_user
 |---|---|---|
 | **Step 1（内核基础）** | `pkg/appkit/openapi`（JSON Schema 反射 + `/openapi.json` + `/docs`）+ `pkg/appkit/ext`（`AgentTool` / `AgentResource` 扩展点） | `debug` 模式可访问 `/openapi.json`；`SchemaOf[T]` 单测通过 |
 | **Step 2（MCP 模块）** | `server/modules/mcp/`（Streamable HTTP、PAT 管理与校验、风险分级、限流、审计、`mcp/api` 进程内执行器、SQL）+ `web/src/modules/mcp/`（令牌管理页） | 支持外部 MCP 客户端（如 Cursor / Antigravity）连接 `POST /mcp` 完成 `initialize` → `tools/list` → `tools/call` 闭环 |
-| **Step 3（样板与服务账号）** | `core` 禁止 `ext.isServiceAccount=true` 账号密码登录，并注册首批只读查询 Tool；`notice` 注册 `notice.list` / `notice.create` 样板 Tool | 普通角色权限、`DataScope`、PAT 只读收窄、操作日志审计全部验证通过 |
+| **Step 3（样板与服务账号）** | `core` 禁止 `ext.isServiceAccount=true` 账号密码登录，并注册首批只读查询 Tool；`notice`（已并入 core）注册 `notice_list` / `notice_create` 样板 Tool | 普通角色权限、`DataScope`、PAT 只读收窄、操作日志审计全部验证通过 |

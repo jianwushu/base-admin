@@ -1,6 +1,7 @@
 server:
   addr: ":8080"
   mode: debug              # debug | release
+  maxBodyMB: 32            # 单请求体上限（MB），需不小于附件/导入允许的最大文件大小（默认 20MB）
 
 deploy: single             # single | cluster（cluster 必须配置 redis.addr）
 
@@ -35,3 +36,17 @@ i18n:
 log:
   level: info              # debug | info | warn | error
   dir: ""                  # 留空只输出 stdout；填目录则同时写滚动文件
+
+# 以下为模块参数（可选，缺省使用默认值；未注册模块的配置段启动时会告警）
+# mcp:
+#   rateLimitPerMin: 60
+#   publicEndpoint: "http://127.0.0.1:9010/mcp"  # 前端展示给外部 MCP 客户端的后端直连地址（绝对 URL）
+# scheduler:
+#   timezone: Asia/Shanghai
+# tenant:
+#   login_mode: code       # code（默认）| domain
+#   default_code: ""       # 可选：code 模式未选择租户时的默认租户编码
+# file:                    # platform/file 子域参数
+#   driver: local          # local | s3
+#   localDir: ./data/files
+#   maxSizeMB: 20

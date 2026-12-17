@@ -16,8 +16,16 @@ func (s *Service) ListDictTypes(ctx context.Context, keyword string) ([]model.Sy
 		db = db.Where("(name ILIKE ? OR code ILIKE ?)", like, like)
 	}
 	var list []model.SysDictType
-	err := db.Order("created_at ASC").Find(&list).Error
-	return list, err
+	if err := db.Order("created_at ASC").Find(&list).Error; err != nil {
+		return nil, err
+	}
+	fillAuditNames(ctx, list,
+		func(d *model.SysDictType) (*uuid.UUID, *uuid.UUID) { return d.CreatedBy, d.UpdatedBy },
+		func(d *model.SysDictType, created, updated string) {
+			d.CreatedByName = created
+			d.UpdatedByName = updated
+		})
+	return list, nil
 }
 
 func (s *Service) CreateDictType(ctx context.Context, dt *model.SysDictType) error {
@@ -66,8 +74,18 @@ func (s *Service) ListDictData(ctx context.Context, dictCode string, onlyEnabled
 		db = db.Where("status = 1")
 	}
 	var list []model.SysDictData
-	err := db.Order("sort ASC, created_at ASC").Find(&list).Error
-	return list, err
+	if err := db.Order("sort ASC, created_at ASC").Find(&list).Error; err != nil {
+		return nil, err
+	}
+	if !onlyEnabled {
+		fillAuditNames(ctx, list,
+			func(d *model.SysDictData) (*uuid.UUID, *uuid.UUID) { return d.CreatedBy, d.UpdatedBy },
+			func(d *model.SysDictData, created, updated string) {
+				d.CreatedByName = created
+				d.UpdatedByName = updated
+			})
+	}
+	return list, nil
 }
 
 func (s *Service) CreateDictData(ctx context.Context, dd *model.SysDictData) error {

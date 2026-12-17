@@ -10,6 +10,8 @@ export default {
   log: '日志管理',
   addMenu: '新增菜单',
   editMenu: '编辑菜单',
+  expandAll: '一键展开',
+  collapseAll: '一键收起',
   addChild: '新增下级',
   parentMenu: '上级菜单',
   name: '名称',

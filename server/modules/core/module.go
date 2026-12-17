@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 
+	coreapi "base-admin/modules/core/api"
 	"base-admin/modules/core/internal/handler"
+	"base-admin/modules/core/internal/notice"
 	"base-admin/modules/core/internal/service"
 	"base-admin/modules/core/locales"
 	"base-admin/pkg/appkit/authz"
@@ -11,15 +13,35 @@ import (
 	"base-admin/pkg/appkit/ext"
 	"base-admin/pkg/appkit/httpx"
 	"base-admin/pkg/appkit/schema"
+
+	"github.com/google/uuid"
 )
 
 type Module struct {
 	svc      *service.Service
 	h        *handler.Handler
 	operSink *service.AsyncOperLogSink
+	notice   *notice.Module
 }
 
 func New() *Module { return &Module{} }
+
+// API 暴露用户目录只读契约，供 platform/message 等模块查询角色成员与外部推送身份。
+func (m *Module) API() coreapi.UserDirectory { return userDirectory{} }
+
+type userDirectory struct{}
+
+func (userDirectory) ResolveRoleUsers(ctx context.Context, roleCodes []string) ([]uuid.UUID, error) {
+	return service.ResolveRoleUsers(ctx, roleCodes)
+}
+
+func (userDirectory) UserIdentities(ctx context.Context, userIDs []uuid.UUID) ([]coreapi.UserIdentity, error) {
+	return service.UserIdentities(ctx, userIDs)
+}
+
+func (userDirectory) UserNames(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	return service.ResolveUserNamesByIDs(ctx, userIDs), nil
+}
 
 func (m *Module) Name() string { return "core" }
 
@@ -35,7 +57,14 @@ func (m *Module) Setup(k *boot.Kernel) error {
 	k.SetPrincipalLoader(m.svc)
 	k.SetScopeLoader(m.svc)
 	k.SetOperLogSink(m.operSink)
+	k.Ext.TenantInitHook.Add(m.Name(), m.svc.InitTenant)
 	m.registerAgentTools(k)
+
+	// 通知公告（原 notice 模块）并入 core，内部独立分包，路由/权限/表结构保持不变。
+	m.notice = notice.New()
+	if err := m.notice.Setup(k); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -111,6 +140,7 @@ func (m *Module) Schema() schema.Requirement {
 			{Name: "sys_config", Columns: []string{"id", "name", "key", "value"}, Tenant: true},
 			{Name: "sys_login_log", Columns: []string{"id", "username", "status", "login_at"}, Tenant: true},
 			{Name: "sys_oper_log", Columns: []string{"id", "title", "op_type", "path"}, Tenant: true},
+			{Name: "notice_item", Columns: []string{"id", "title", "type", "content", "status", "version"}, Tenant: true},
 		},
 	}
 }
@@ -178,4 +208,6 @@ func (m *Module) Routes(r *boot.Router) {
 	logs := sys.Group("/logs")
 	logs.GET("/login", r.Perm(PermLogList), m.h.ListLoginLogs)
 	logs.GET("/oper", r.Perm(PermLogList), m.h.ListOperLogs)
+
+	m.notice.Routes(r)
 }

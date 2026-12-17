@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	coreapi "base-admin/modules/core/api"
 	"base-admin/modules/mcp/api"
 	"base-admin/pkg/appkit/auth"
 	"base-admin/pkg/appkit/authz"
@@ -18,6 +19,7 @@ import (
 	"base-admin/pkg/appkit/httpx"
 	"base-admin/pkg/appkit/log"
 	"base-admin/pkg/appkit/pgdb"
+	appkitTenant "base-admin/pkg/appkit/tenant"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -30,19 +32,29 @@ const (
 )
 
 type Config struct {
-	RateLimitPerMin int `mapstructure:"rateLimitPerMin"`
+	RateLimitPerMin int    `mapstructure:"rateLimitPerMin"`
+	PublicEndpoint  string `mapstructure:"publicEndpoint"` // 前端展示给外部 MCP 客户端的后端直连地址（绝对 URL），留空返回相对路径 /mcp
+}
+
+// PublicEndpoint 返回暴露给前端的 MCP 直连端点。
+func (s *Service) PublicEndpoint() string {
+	if ep := strings.TrimSpace(s.cfg.PublicEndpoint); ep != "" {
+		return ep
+	}
+	return "/mcp"
 }
 
 // tokenPolicyCtxKey 在通过 PAT 认证时将令牌级收窄策略写入 ctx。
 type tokenPolicyCtxKey struct{}
 
 type tokenPolicy struct {
-	TokenID      uuid.UUID
-	TokenName    string
-	AllowWrite   bool
-	AllowedTools map[string]struct{}
-	AllowedPerms map[string]struct{}
-	IsExternal   bool
+	TokenID        uuid.UUID
+	TokenName      string
+	AllowWrite     bool
+	MaxSensitivity string
+	AllowedTools   map[string]struct{}
+	AllowedPerms   map[string]struct{}
+	IsExternal     bool
 }
 
 func withTokenPolicy(ctx context.Context, p *tokenPolicy) context.Context {
@@ -58,27 +70,61 @@ func policyFromCtx(ctx context.Context) (*tokenPolicy, bool) {
 }
 
 type Service struct {
-	k   *boot.Kernel
-	cfg Config
+	k       *boot.Kernel
+	cfg     Config
+	userDir coreapi.UserDirectory
 }
 
-func NewService(k *boot.Kernel, cfg Config) *Service {
+func NewService(k *boot.Kernel, cfg Config, userDirs ...coreapi.UserDirectory) *Service {
 	if cfg.RateLimitPerMin <= 0 {
 		cfg.RateLimitPerMin = defaultRLLimit
 	}
-	return &Service{k: k, cfg: cfg}
+	var userDir coreapi.UserDirectory
+	if len(userDirs) > 0 {
+		userDir = userDirs[0]
+	}
+	return &Service{k: k, cfg: cfg, userDir: userDir}
+}
+
+// fillTokenAuditNames 回填令牌列表的创建人 / 更新人显示名。
+func (s *Service) fillTokenAuditNames(ctx context.Context, list []McpToken) {
+	if s.userDir == nil || len(list) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(list)*2)
+	for i := range list {
+		if list[i].CreatedBy != nil {
+			ids = append(ids, *list[i].CreatedBy)
+		}
+		if list[i].UpdatedBy != nil {
+			ids = append(ids, *list[i].UpdatedBy)
+		}
+	}
+	names, err := s.userDir.UserNames(ctx, ids)
+	if err != nil {
+		return
+	}
+	for i := range list {
+		if list[i].CreatedBy != nil {
+			list[i].CreatedByName = names[*list[i].CreatedBy]
+		}
+		if list[i].UpdatedBy != nil {
+			list[i].UpdatedByName = names[*list[i].UpdatedBy]
+		}
+	}
 }
 
 var _ api.Executor = (*Service)(nil)
 
 type CreateTokenReq struct {
-	UserID       *uuid.UUID `json:"userId"` // 仅 mcp:token:manage 可代其他账号（如服务账号）签发
-	Name         string     `json:"name"`
-	AllowWrite   bool       `json:"allowWrite"`
-	AllowedTools []string   `json:"allowedTools"`
-	AllowedPerms []string   `json:"allowedPerms"`
-	ExpiresDays  int        `json:"expiresDays"` // 0 表示长期有效
-	Remark       string     `json:"remark"`
+	UserID         *uuid.UUID `json:"userId"` // 仅 mcp:token:manage 可代其他账号（如服务账号）签发
+	Name           string     `json:"name"`
+	AllowWrite     bool       `json:"allowWrite"`
+	MaxSensitivity string     `json:"maxSensitivity"` // S0 | S1 | S2（默认 S1，禁止 S3）
+	AllowedTools   []string   `json:"allowedTools"`
+	AllowedPerms   []string   `json:"allowedPerms"`
+	ExpiresDays    int        `json:"expiresDays"` // 0 表示长期有效
+	Remark         string     `json:"remark"`
 }
 
 type CreateTokenResp struct {
@@ -87,12 +133,13 @@ type CreateTokenResp struct {
 }
 
 type UpdateTokenReq struct {
-	Name         string   `json:"name"`
-	AllowWrite   bool     `json:"allowWrite"`
-	AllowedTools []string `json:"allowedTools"`
-	AllowedPerms []string `json:"allowedPerms"`
-	ExpiresDays  *int     `json:"expiresDays"` // nil 保持原过期时间；0 改为长期有效；>0 从当前时间起顺延 N 天
-	Remark       string   `json:"remark"`
+	Name           string   `json:"name"`
+	AllowWrite     bool     `json:"allowWrite"`
+	MaxSensitivity string   `json:"maxSensitivity"` // S0 | S1 | S2（空串保持 S1，禁止 S3）
+	AllowedTools   []string `json:"allowedTools"`   // nil 保持原值；空数组表示不限制工具
+	AllowedPerms   []string `json:"allowedPerms"`   // nil 保持原值；空数组表示不限制权限码
+	ExpiresDays    *int     `json:"expiresDays"`    // nil 保持原过期时间；0 改为长期有效；>0 从当前时间起顺延 N 天
+	Remark         string   `json:"remark"`
 }
 
 func hashToken(plain string) string {
@@ -105,6 +152,10 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenReq, allowOthe
 	if req.Name == "" {
 		return nil, httpx.BadRequestKey("mcp.name_required")
 	}
+	if !api.IsValidSensitivity(req.MaxSensitivity) {
+		return nil, httpx.BadRequest("maxSensitivity 仅允许 S0 / S1 / S2，禁止 S3")
+	}
+	maxSens := api.NormalizeSensitivity(req.MaxSensitivity)
 	me, ok := auth.FromCtx(ctx)
 	if !ok {
 		return nil, httpx.UnauthorizedKey("appkit.unauthorized")
@@ -131,16 +182,17 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenReq, allowOthe
 	}
 
 	rec := McpToken{
-		UserID:       targetUserID,
-		Name:         req.Name,
-		TokenPrefix:  prefix,
-		TokenHash:    hashToken(plain),
-		AllowWrite:   req.AllowWrite,
-		AllowedTools: StringList(req.AllowedTools),
-		AllowedPerms: StringList(req.AllowedPerms),
-		ExpiresAt:    expiresAt,
-		Status:       1,
-		Remark:       req.Remark,
+		UserID:         targetUserID,
+		Name:           req.Name,
+		TokenPrefix:    prefix,
+		TokenHash:      hashToken(plain),
+		AllowWrite:     req.AllowWrite,
+		MaxSensitivity: maxSens,
+		AllowedTools:   StringList(req.AllowedTools),
+		AllowedPerms:   StringList(req.AllowedPerms),
+		ExpiresAt:      expiresAt,
+		Status:         1,
+		Remark:         req.Remark,
 	}
 	if err := pgdb.DB(ctx).Create(&rec).Error; err != nil {
 		return nil, err
@@ -157,6 +209,7 @@ func (s *Service) ListMyTokens(ctx context.Context) ([]McpToken, error) {
 	if err := pgdb.DB(ctx).Where("user_id = ?", me.UserID).Order("created_at DESC").Find(&list).Error; err != nil {
 		return nil, err
 	}
+	s.fillTokenAuditNames(ctx, list)
 	return list, nil
 }
 
@@ -175,6 +228,7 @@ func (s *Service) ListAllTokens(ctx context.Context, q httpx.PageQuery, keyword 
 	if err := db.Order("created_at DESC").Offset(offset).Limit(limit).Find(&list).Error; err != nil {
 		return httpx.PageResult[McpToken]{}, err
 	}
+	s.fillTokenAuditNames(ctx, list)
 	return httpx.PageResult[McpToken]{List: list, Total: total}, nil
 }
 
@@ -191,20 +245,20 @@ func (s *Service) UpdateToken(ctx context.Context, id uuid.UUID, req UpdateToken
 		}
 		db = db.Where("user_id = ?", me.UserID)
 	}
-	allowedTools := req.AllowedTools
-	if allowedTools == nil {
-		allowedTools = []string{}
-	}
-	allowedPerms := req.AllowedPerms
-	if allowedPerms == nil {
-		allowedPerms = []string{}
+	if !api.IsValidSensitivity(req.MaxSensitivity) {
+		return httpx.BadRequest("maxSensitivity 仅允许 S0 / S1 / S2，禁止 S3")
 	}
 	updates := map[string]any{
-		"name":          req.Name,
-		"allow_write":   req.AllowWrite,
-		"allowed_tools": StringList(allowedTools),
-		"allowed_perms": StringList(allowedPerms),
-		"remark":        req.Remark,
+		"name":            req.Name,
+		"allow_write":     req.AllowWrite,
+		"max_sensitivity": api.NormalizeSensitivity(req.MaxSensitivity),
+		"remark":          req.Remark,
+	}
+	if req.AllowedTools != nil {
+		updates["allowed_tools"] = StringList(req.AllowedTools)
+	}
+	if req.AllowedPerms != nil {
+		updates["allowed_perms"] = StringList(req.AllowedPerms)
 	}
 	if req.ExpiresDays != nil {
 		if *req.ExpiresDays <= 0 {
@@ -272,6 +326,24 @@ func (s *Service) authenticateJWT(ctx context.Context, tokenStr string) (context
 	if err != nil {
 		return ctx, httpx.UnauthorizedKey("appkit.token_expired")
 	}
+	var tid uuid.UUID
+	if id.Extra != nil {
+		if rawTid, ok := id.Extra["tid"].(string); ok && rawTid != "" {
+			if parsed, parseErr := uuid.Parse(rawTid); parseErr == nil {
+				tid = parsed
+			}
+		}
+	}
+	if s.k.HasModule("tenant") {
+		if tid == uuid.Nil {
+			return ctx, httpx.UnauthorizedKey("tenant.context_missing")
+		}
+		// /mcp 挂在根路由，不经过 authedAPI 的 AuthTenantMiddleware，这里必须显式校验租户状态与有效期。
+		if err := s.k.Ext.TenantRunner.Get().Validate(ctx, tid); err != nil {
+			return ctx, err
+		}
+	}
+	ctx = appkitTenant.WithID(ctx, tid)
 	ctx = auth.IntoCtx(ctx, id)
 	ctx = log.WithFields(ctx, zap.String("uid", id.UserID.String()), zap.String("usr", id.Username))
 
@@ -287,19 +359,29 @@ func (s *Service) authenticateJWT(ctx context.Context, tokenStr string) (context
 		}
 		ctx = authz.IntoCtx(ctx, sc)
 	}
+	ctx = api.WithMeta(ctx, api.ContextMeta{
+		IsMCP:          true,
+		MaxSensitivity: api.SensitivityS1,
+	})
 	return withTokenPolicy(ctx, &tokenPolicy{
-		AllowWrite: true,
-		IsExternal: true,
+		AllowWrite:     true,
+		MaxSensitivity: api.SensitivityS1,
+		IsExternal:     true,
 	}), nil
 }
 
+// authenticatePAT 认证外部 PAT（ba_pat_xxx）。
+// /mcp 挂在根路由上，不经过 authedAPI 的租户中间件；而 mcp_token 是租户表，
+// 因此先通过 TenantRunner.Each 在启用租户中按 token_hash 定位令牌所属租户，
+// 再用 TenantRunner.With 进入该租户上下文加载主体、权限并执行后续工具调用。
 func (s *Service) authenticatePAT(ctx context.Context, plain string) (context.Context, error) {
-	var tok McpToken
-	if err := pgdb.DB(ctx).Where("token_hash = ?", hashToken(plain)).First(&tok).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ctx, httpx.UnauthorizedKey("mcp.token_invalid")
-		}
+	hash := hashToken(plain)
+	tok, tenantID, err := s.findPAT(ctx, hash)
+	if err != nil {
 		return ctx, err
+	}
+	if tok == nil {
+		return ctx, httpx.UnauthorizedKey("mcp.token_invalid")
 	}
 	if tok.Status != 1 {
 		return ctx, httpx.UnauthorizedKey("mcp.token_disabled")
@@ -308,6 +390,63 @@ func (s *Service) authenticatePAT(ctx context.Context, plain string) (context.Co
 		return ctx, httpx.UnauthorizedKey("mcp.token_invalid")
 	}
 
+	if tenantID == uuid.Nil {
+		// 未注册 tenant 模块（或单租户直连）时直接以原上下文继续。
+		return s.authenticatePATInTenant(ctx, tok)
+	}
+	runner := s.k.Ext.TenantRunner.Get()
+	var outCtx context.Context
+	err = runner.With(ctx, tenantID, func(tctx context.Context) error {
+		c, execErr := s.authenticatePATInTenant(tctx, tok)
+		if execErr != nil {
+			return execErr
+		}
+		outCtx = c
+		return nil
+	})
+	if err != nil {
+		return ctx, err
+	}
+	return outCtx, nil
+}
+
+// findPAT 跨租户按 token_hash 查找 PAT；token_hash 在租户内唯一。
+// 返回 nil 表示未找到（或所属租户已停用/过期）。
+func (s *Service) findPAT(ctx context.Context, hash string) (*McpToken, uuid.UUID, error) {
+	var (
+		found    *McpToken
+		tenantID uuid.UUID
+	)
+	err := s.k.Ext.TenantRunner.Get().Each(ctx, func(tctx context.Context) error {
+		if found != nil {
+			return nil
+		}
+		var tok McpToken
+		qErr := pgdb.DB(tctx).Where("token_hash = ?", hash).First(&tok).Error
+		if errors.Is(qErr, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if qErr != nil {
+			return qErr
+		}
+		tid, ok := appkitTenant.IDFromCtx(tctx)
+		if !ok {
+			return httpx.Internal("tenant runner missing tenant id in context", nil)
+		}
+		found = &tok
+		tenantID = tid
+		return nil
+	})
+	if err != nil {
+		return nil, uuid.Nil, err
+	}
+	if found == nil {
+		return nil, uuid.Nil, nil
+	}
+	return found, tenantID, nil
+}
+
+func (s *Service) authenticatePATInTenant(ctx context.Context, tok *McpToken) (context.Context, error) {
 	pLoader := s.k.PrincipalLoader()
 	if pLoader == nil {
 		return ctx, httpx.Internal("principal loader not registered", nil)
@@ -336,11 +475,13 @@ func (s *Service) authenticatePAT(ctx context.Context, plain string) (context.Co
 	now := time.Now()
 	_ = pgdb.DB(ctx).Model(&McpToken{}).Where("id = ?", tok.ID).Update("last_used_at", now).Error
 
+	maxSens := api.NormalizeSensitivity(tok.MaxSensitivity)
 	pol := &tokenPolicy{
-		TokenID:    tok.ID,
-		TokenName:  tok.Name,
-		AllowWrite: tok.AllowWrite,
-		IsExternal: true,
+		TokenID:        tok.ID,
+		TokenName:      tok.Name,
+		AllowWrite:     tok.AllowWrite,
+		MaxSensitivity: maxSens,
+		IsExternal:     true,
 	}
 	if len(tok.AllowedTools) > 0 {
 		pol.AllowedTools = make(map[string]struct{}, len(tok.AllowedTools))
@@ -354,6 +495,13 @@ func (s *Service) authenticatePAT(ctx context.Context, plain string) (context.Co
 			pol.AllowedPerms[p] = struct{}{}
 		}
 	}
+	ctx = api.WithMeta(ctx, api.ContextMeta{
+		IsMCP:          true,
+		TokenID:        tok.ID,
+		TokenName:      tok.Name,
+		MaxSensitivity: maxSens,
+		AllowedPerms:   []string(tok.AllowedPerms),
+	})
 	return withTokenPolicy(ctx, pol), nil
 }
 
@@ -384,8 +532,10 @@ func (s *Service) canAccessTool(ctx context.Context, tool ext.AgentTool) error {
 			}
 		}
 		if len(pol.AllowedPerms) > 0 && tool.Perm.Code != "" {
-			if _, ok := pol.AllowedPerms[tool.Perm.Code]; !ok {
-				return httpx.ForbiddenKey("mcp.forbidden_tool", tool.Name)
+			if _, star := pol.AllowedPerms["*"]; !star {
+				if _, ok := pol.AllowedPerms[tool.Perm.Code]; !ok {
+					return httpx.ForbiddenKey("mcp.forbidden_tool", tool.Name)
+				}
 			}
 		}
 	}
@@ -464,6 +614,26 @@ func (s *Service) CallTool(ctx context.Context, name string, rawArgs json.RawMes
 	return res, err
 }
 
+func (s *Service) canAccessResource(ctx context.Context, r ext.AgentResource) error {
+	sc, ok := authz.FromCtx(ctx)
+	if !ok || !sc.HasPerm(PermCall.Code) {
+		return httpx.ForbiddenKey("mcp.forbidden_call")
+	}
+	if r.Perm.Code != "" {
+		if !sc.HasPerm(r.Perm.Code) {
+			return httpx.ForbiddenKey("mcp.forbidden_tool", r.URI)
+		}
+		if pol, hasPol := policyFromCtx(ctx); hasPol && len(pol.AllowedPerms) > 0 {
+			if _, star := pol.AllowedPerms["*"]; !star {
+				if _, ok := pol.AllowedPerms[r.Perm.Code]; !ok {
+					return httpx.ForbiddenKey("mcp.forbidden_tool", r.URI)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) ListResources(ctx context.Context) []api.ResourceInfo {
 	sc, ok := authz.FromCtx(ctx)
 	if !ok || !sc.HasPerm(PermCall.Code) {
@@ -473,7 +643,7 @@ func (s *Service) ListResources(ctx context.Context) []api.ResourceInfo {
 	out := make([]api.ResourceInfo, 0, len(items))
 	for _, it := range items {
 		r := it.Value
-		if r.Perm.Code != "" && !sc.HasPerm(r.Perm.Code) {
+		if err := s.canAccessResource(ctx, r); err != nil {
 			continue
 		}
 		out = append(out, api.ResourceInfo{
@@ -496,8 +666,8 @@ func (s *Service) ReadResource(ctx context.Context, uri string) (string, string,
 		if r.URI != uri {
 			continue
 		}
-		if r.Perm.Code != "" && !sc.HasPerm(r.Perm.Code) {
-			return "", "", httpx.ForbiddenKey("mcp.forbidden_tool", r.URI)
+		if err := s.canAccessResource(ctx, r); err != nil {
+			return "", "", err
 		}
 		content, err := r.Read(ctx)
 		mime := r.MimeType
@@ -552,10 +722,7 @@ func (s *Service) recordAudit(ctx context.Context, toolName string, rawArgs json
 	if pol, ok := policyFromCtx(ctx); ok && pol.TokenName != "" {
 		title = fmt.Sprintf("MCP[%s]:%s", pol.TokenName, toolName)
 	}
-	body := string(rawArgs)
-	if len(body) > 2000 {
-		body = body[:2000] + "...(truncated)"
-	}
+	body := httpx.SanitizeBody(string(rawArgs))
 	sink.Record(ctx, httpx.OperLogRecord{
 		Title:     title,
 		OpType:    "MCP",

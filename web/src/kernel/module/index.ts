@@ -3,7 +3,8 @@ import { shallowRef } from 'vue'
 import { registerModuleLocales, type LocaleGlobLoaders } from '../i18n'
 
 export type ViewLoader = () => Promise<{ default: Component }>
-export type SlotName = 'login:form-prepend' | 'header:right' | 'user:form-extra' | 'dashboard:cards'
+export type KnownSlotName = 'login:form-prepend' | 'header:right' | 'user:form-extra' | 'dashboard:cards'
+export type SlotName = KnownSlotName | (string & {})
 
 export interface ModuleContext {
   app: App

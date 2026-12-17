@@ -16,6 +16,7 @@
    ```yaml
    mcp:
      rateLimitPerMin: 60
+     publicEndpoint: "http://127.0.0.1:9010/mcp"  # 前端「接入配置」展示的后端直连地址（绝对 URL，留空显示 /mcp）
    ```
 4. 执行 `go run ./cmd/server --check` 通过后启动。
 

@@ -8,8 +8,9 @@ CREATE TABLE IF NOT EXISTS mcp_token (
     name          varchar(64) NOT NULL,
     token_prefix  varchar(24) NOT NULL,
     token_hash    char(64) NOT NULL,
-    allow_write   boolean NOT NULL DEFAULT false,
-    allowed_tools jsonb NOT NULL DEFAULT '[]'::jsonb,
+    allow_write     boolean NOT NULL DEFAULT false,
+    max_sensitivity varchar(4) NOT NULL DEFAULT 'S1',
+    allowed_tools   jsonb NOT NULL DEFAULT '[]'::jsonb,
     allowed_perms jsonb NOT NULL DEFAULT '[]'::jsonb,
     expires_at    timestamptz,
     last_used_at  timestamptz,
@@ -26,3 +27,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_mcp_token_hash
     ON mcp_token (token_hash) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_mcp_token_user
     ON mcp_token (user_id) WHERE deleted_at IS NULL;
+
+-- 旧库幂等升级：令牌敏感级别上限（S0 | S1 | S2）
+ALTER TABLE mcp_token ADD COLUMN IF NOT EXISTS max_sensitivity varchar(4) NOT NULL DEFAULT 'S1';

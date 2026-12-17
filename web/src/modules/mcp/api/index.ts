@@ -6,13 +6,19 @@ export interface McpToken {
   name: string
   tokenPrefix: string
   allowWrite: boolean
+  maxSensitivity?: 'S0' | 'S1' | 'S2'
   allowedTools?: string[]
   allowedPerms?: string[]
   expiresAt?: string
   lastUsedAt?: string
   status: number
   remark: string
+  createdBy?: string
+  createdByName?: string
   createdAt: string
+  updatedBy?: string
+  updatedByName?: string
+  updatedAt?: string
 }
 
 export interface McpToolInfo {
@@ -27,7 +33,9 @@ export interface CreateTokenPayload {
   userId?: string
   name: string
   allowWrite: boolean
+  maxSensitivity?: 'S0' | 'S1' | 'S2'
   allowedTools: string[]
+  allowedPerms?: string[]
   expiresDays: number
   remark: string
 }
@@ -40,7 +48,9 @@ export interface CreateTokenResult {
 export interface UpdateTokenPayload {
   name: string
   allowWrite: boolean
+  maxSensitivity?: 'S0' | 'S1' | 'S2'
   allowedTools: string[]
+  allowedPerms?: string[]
   expiresDays?: number
   remark: string
 }

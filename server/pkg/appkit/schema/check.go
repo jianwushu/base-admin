@@ -12,7 +12,7 @@ type TableSpec struct {
 	Source  string // 空表示主库 "default"
 	Name    string
 	Columns []string
-	Tenant  bool // true 表示注册 tenant 模块时必须开启 RLS
+	Tenant  bool // true 表示注册 tenant 模块时必须具备 tenant_id 列（由 tenant.sql 补齐）
 }
 
 // Requirement 由模块通过 SchemaDeclarer 接口声明，供启动只读自检使用。
@@ -55,7 +55,7 @@ func NewChecker(resolve DBResolver, tenantEnabled bool) *Checker {
 	return &Checker{resolve: resolve, tenantEnabled: tenantEnabled}
 }
 
-// Check 执行全部自检：表与列、权限码、租户 RLS 一致性、数据库连接角色。
+// Check 执行全部自检：表与列、权限码、租户 tenant_id 一致性。
 func (c *Checker) Check(ctx context.Context, reqs []Requirement, permsByModule map[string][]string) *CheckReport {
 	report := &CheckReport{}
 	defaultDB, ok := c.resolve("default")
@@ -97,10 +97,7 @@ func (c *Checker) Check(ctx context.Context, reqs []Requirement, permsByModule m
 		}
 	}
 
-	// 2. 检查租户一致性（RLS 与 tenant_id）
-	if c.tenantEnabled {
-		checkRoleForRLS(ctx, defaultDB, report)
-	}
+	// 2. 检查租户一致性（tenant_id 列）
 	for _, req := range reqs {
 		for _, tbl := range req.Tables {
 			src := tbl.Source
@@ -111,27 +108,18 @@ func (c *Checker) Check(ctx context.Context, reqs []Requirement, permsByModule m
 			if !exists {
 				continue
 			}
-			db, _ := c.resolve(src)
 			if c.tenantEnabled && tbl.Tenant {
-				rlsOn, rlsForced, hasPolicy, err := checkRLS(ctx, db, tbl.Name)
-				if err != nil {
-					report.Add("[%s] 检查表 %s RLS 状态失败: %v", req.Module, tbl.Name, err)
-					continue
-				}
-				if !cols["tenant_id"] || !rlsOn || !rlsForced || !hasPolicy {
+				if !cols["tenant_id"] {
 					hint := req.TenantFile
 					if hint == "" {
 						hint = fmt.Sprintf("server/modules/%s/sql/tenant.sql", req.Module)
 					}
-					report.Add("[%s] 已注册 tenant 模块，但表 %s 未完成租户隔离（tenant_id/RLS/策略缺失），请人工执行 %s", req.Module, tbl.Name, hint)
+					report.Add("[%s] 已注册 tenant 模块，但表 %s 缺少 tenant_id 列，请人工执行 %s", req.Module, tbl.Name, hint)
 				}
 			}
 			if !c.tenantEnabled && src == "default" {
 				if cols["tenant_id"] {
 					report.Add("[%s] 未注册 tenant 模块，但表 %s 存在 tenant_id 列（代码与库结构不一致）", req.Module, tbl.Name)
-				}
-				if rlsOn, rlsForced, hasPolicy, err := checkRLS(ctx, db, tbl.Name); err == nil && (rlsOn || rlsForced || hasPolicy) {
-					report.Add("[%s] 未注册 tenant 模块，但表 %s 存在 RLS 策略或已开启 RLS（代码与库结构不一致）", req.Module, tbl.Name)
 				}
 			}
 		}
@@ -186,33 +174,6 @@ func tableColumns(ctx context.Context, db *sql.DB, table string) (map[string]boo
 		cols[name] = true
 	}
 	return cols, rows.Err()
-}
-
-func checkRLS(ctx context.Context, db *sql.DB, table string) (enabled, forced, hasPolicy bool, err error) {
-	err = db.QueryRowContext(ctx, `
-		SELECT c.relrowsecurity, c.relforcerowsecurity,
-		       EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = current_schema() AND p.tablename = $1 AND p.policyname = 'tenant_isolation')
-		FROM pg_class c
-		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = current_schema() AND c.relname = $1`, table).
-		Scan(&enabled, &forced, &hasPolicy)
-	return
-}
-
-func checkRoleForRLS(ctx context.Context, db *sql.DB, report *CheckReport) {
-	var rolSuper, rolBypass bool
-	var rolName string
-	err := db.QueryRowContext(ctx, `
-		SELECT rolname, rolsuper, rolbypassrls
-		FROM pg_roles
-		WHERE rolname = current_user`).Scan(&rolName, &rolSuper, &rolBypass)
-	if err != nil {
-		report.Add("[tenant] 检查数据库连接角色失败: %v", err)
-		return
-	}
-	if rolSuper || rolBypass {
-		report.Add("[tenant] 数据库连接角色 %q 具有 SUPERUSER 或 BYPASSRLS 权限，会导致 RLS 失效，请使用普通应用角色连接", rolName)
-	}
 }
 
 func loadMenuPerms(ctx context.Context, db *sql.DB) (map[string]bool, error) {

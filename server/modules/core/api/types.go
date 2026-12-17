@@ -1,19 +1,25 @@
 package api
 
-import "github.com/google/uuid"
+import (
+	"context"
 
-// UserBrief 供其他业务模块引用的最小用户 DTO（禁止跨模块直接访问 sys_user 表）。
-type UserBrief struct {
-	ID       uuid.UUID  `json:"id"`
-	DeptID   *uuid.UUID `json:"deptId,omitempty"`
-	Username string     `json:"username"`
-	Nickname string     `json:"nickname"`
-	Status   int16      `json:"status"`
+	"github.com/google/uuid"
+)
+
+// UserIdentity 用户的外部推送身份（来源于 sys_user.ext 与 email），供消息中心专人推送使用。
+type UserIdentity struct {
+	UserID       uuid.UUID `json:"userId"`
+	Email        string    `json:"email"`
+	WeComUserID  string    `json:"wecomUserId,omitempty"`
+	FeishuOpenID string    `json:"feishuOpenId,omitempty"`
 }
 
-// DeptBrief 供其他业务模块引用的最小部门 DTO。
-type DeptBrief struct {
-	ID       uuid.UUID  `json:"id"`
-	ParentID *uuid.UUID `json:"parentId,omitempty"`
-	Name     string     `json:"name"`
+// UserDirectory 供其他模块只读查询用户/角色关系的契约（禁止跨模块直接访问 core 表）。
+type UserDirectory interface {
+	// ResolveRoleUsers 返回启用角色编码对应的去重用户 ID 列表。
+	ResolveRoleUsers(ctx context.Context, roleCodes []string) ([]uuid.UUID, error)
+	// UserIdentities 批量查询用户的外部推送身份。
+	UserIdentities(ctx context.Context, userIDs []uuid.UUID) ([]UserIdentity, error)
+	// UserNames 批量解析用户显示名（昵称优先，昵称为空时回退用户名），用于审计字段展示。
+	UserNames(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error)
 }

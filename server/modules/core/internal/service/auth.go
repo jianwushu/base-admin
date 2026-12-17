@@ -20,6 +20,7 @@ import (
 	"base-admin/pkg/appkit/tenant"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -47,11 +48,6 @@ type LoginReq struct {
 func (s *Service) Login(ctx context.Context, req LoginReq, ip, ua string) (*auth.TokenPair, error) {
 	req.Username = strings.TrimSpace(req.Username)
 
-	if !s.VerifyCaptcha(ctx, req.CaptchaID, req.CaptchaCode) {
-		s.writeLoginLog(ctx, req.Username, ip, ua, 0, i18n.T(ctx, "core.auth.invalid_captcha"))
-		return nil, httpx.BadRequestKey("core.auth.invalid_captcha")
-	}
-
 	lc := &ext.LoginContext{
 		Username: req.Username,
 		ClientIP: ip,
@@ -62,10 +58,15 @@ func (s *Service) Login(ctx context.Context, req LoginReq, ip, ua string) (*auth
 		var err error
 		ctx, err = resolver(ctx, lc)
 		if err != nil {
-			s.writeLoginLog(ctx, req.Username, ip, ua, 0, err.Error())
 			return nil, err
 		}
 	}
+
+	if !s.VerifyCaptcha(ctx, req.CaptchaID, req.CaptchaCode) {
+		s.writeLoginLog(ctx, req.Username, ip, ua, 0, i18n.T(ctx, "core.auth.invalid_captcha"))
+		return nil, httpx.BadRequestKey("core.auth.invalid_captcha")
+	}
+
 	for _, item := range s.k.Ext.LoginHook.Items() {
 		var err error
 		ctx, err = item.Value(ctx, lc)
@@ -80,7 +81,7 @@ func (s *Service) Login(ctx context.Context, req LoginReq, ip, ua string) (*auth
 	if lockMins <= 0 {
 		lockMins = 15
 	}
-	failKey := loginFailPrefix + req.Username
+	failKey := loginFailPrefix + req.Username + "|" + ip
 	if maxRetry > 0 {
 		if cntStr, err := s.k.Cache.Get(ctx, failKey); err == nil {
 			if cnt, _ := strconv.Atoi(cntStr); cnt >= maxRetry {
@@ -202,7 +203,11 @@ func (s *Service) saveSession(ctx context.Context, sess *auth.Session) error {
 	if err := s.k.Cache.Set(ctx, sessionKeyPrefix+sess.SessionID, string(b), ttl); err != nil {
 		return err
 	}
-	return s.k.Cache.Set(ctx, refreshKeyPrefix+sess.RefreshToken, sess.SessionID, ttl)
+	refreshVal := sess.SessionID
+	if tid, ok := tenant.IDFromCtx(ctx); ok {
+		refreshVal = tid.String() + "|" + sess.SessionID
+	}
+	return s.k.Cache.Set(ctx, refreshKeyPrefix+sess.RefreshToken, refreshVal, ttl)
 }
 
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (*auth.TokenPair, error) {
@@ -219,11 +224,21 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*auth.Token
 	}
 	defer unlock()
 
-	sid, err := s.k.Cache.Get(ctx, refreshKeyPrefix+refreshToken)
+	refreshVal, err := s.k.Cache.Get(ctx, refreshKeyPrefix+refreshToken)
 	if err != nil {
 		return nil, httpx.UnauthorizedKey("core.auth.refresh_invalid")
 	}
 	_ = s.k.Cache.Del(ctx, refreshKeyPrefix+refreshToken)
+
+	sid := refreshVal
+	var tid uuid.UUID
+	if parts := strings.SplitN(refreshVal, "|", 2); len(parts) == 2 {
+		if parsed, parseErr := uuid.Parse(parts[0]); parseErr == nil {
+			tid = parsed
+			ctx = tenant.WithID(ctx, tid)
+		}
+		sid = parts[1]
+	}
 
 	raw, err := s.k.Cache.Get(ctx, sessionKeyPrefix+sid)
 	if err != nil {
@@ -235,8 +250,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*auth.Token
 	}
 	sess := rec.Session
 
-	var tid uuid.UUID
-	if sess.Extra != nil {
+	if tid == uuid.Nil && sess.Extra != nil {
 		if rawTid, ok := sess.Extra["tid"].(string); ok {
 			if parsed, parseErr := uuid.Parse(rawTid); parseErr == nil {
 				tid = parsed
@@ -526,14 +540,20 @@ func (s *Service) ChangePassword(ctx context.Context, oldPwd, newPwd string) err
 
 func (s *Service) bumpTokenVersion(ctx context.Context, userID uuid.UUID) error {
 	var user model.SysUser
-	if err := pgdb.DB(ctx).Select("id", "token_version").Where("id = ?", userID).First(&user).Error; err != nil {
+	// 行锁保证并发更新下 token_version 自增不丢失。
+	if err := pgdb.DB(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "token_version").Where("id = ?", userID).First(&user).Error; err != nil {
 		return err
 	}
 	nextVer := user.TokenVersion + 1
 	if err := pgdb.DB(ctx).Model(&model.SysUser{}).Where("id = ?", userID).Update("token_version", nextVer).Error; err != nil {
 		return err
 	}
-	_ = s.k.Cache.Set(ctx, tokenVerPrefix+userID.String(), strconv.Itoa(nextVer), s.k.JWT.RefreshTTL())
+	key := tokenVerPrefix + userID.String()
+	if err := s.k.Cache.Set(ctx, key, strconv.Itoa(nextVer), s.k.JWT.RefreshTTL()); err != nil {
+		// 缓存写入失败时删除旧版本缓存，让后续会话校验回源数据库（Fail-Closed）。
+		_ = s.k.Cache.Del(ctx, key)
+	}
 	return nil
 }
 

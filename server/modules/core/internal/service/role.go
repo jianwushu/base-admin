@@ -53,6 +53,12 @@ func (s *Service) ListRoles(ctx context.Context, keyword string) ([]model.SysRol
 			list[i].MenuIDs = rmMap[list[i].ID]
 			list[i].DeptIDs = rdMap[list[i].ID]
 		}
+		fillAuditNames(ctx, list,
+			func(r *model.SysRole) (*uuid.UUID, *uuid.UUID) { return r.CreatedBy, r.UpdatedBy },
+			func(r *model.SysRole, created, updated string) {
+				r.CreatedByName = created
+				r.UpdatedByName = updated
+			})
 	}
 	return list, nil
 }
@@ -88,6 +94,9 @@ func (s *Service) UpdateRole(ctx context.Context, id uuid.UUID, req SaveRoleReq)
 			return err
 		}
 		if old.IsBuiltin && old.Code == "admin" {
+			return httpx.BadRequestKey("core.role.builtin_readonly")
+		}
+		if old.IsBuiltin && old.Code != strings.TrimSpace(req.Code) {
 			return httpx.BadRequestKey("core.role.builtin_readonly")
 		}
 		if err := pgdb.DB(txCtx).Model(&model.SysRole{}).Where("id = ?", id).Updates(map[string]any{
@@ -153,8 +162,12 @@ func (s *Service) DeleteRole(ctx context.Context, id uuid.UUID) error {
 		if err := pgdb.DB(txCtx).Where("id = ?", id).Delete(&model.SysRole{}).Error; err != nil {
 			return err
 		}
-		_ = pgdb.DB(txCtx).Where("role_id = ?", id).Delete(&model.SysRoleMenu{}).Error
-		_ = pgdb.DB(txCtx).Where("role_id = ?", id).Delete(&model.SysRoleDept{}).Error
+		if err := pgdb.DB(txCtx).Where("role_id = ?", id).Delete(&model.SysRoleMenu{}).Error; err != nil {
+			return err
+		}
+		if err := pgdb.DB(txCtx).Where("role_id = ?", id).Delete(&model.SysRoleDept{}).Error; err != nil {
+			return err
+		}
 		return pgdb.DB(txCtx).Where("role_id = ?", id).Delete(&model.SysUserRole{}).Error
 	})
 }

@@ -3,6 +3,7 @@ import { clearTokens, getAccessToken } from '../http'
 import { resolveView } from '../module'
 import { useAuthStore, type MenuNode } from '../stores/auth'
 import { overrides } from '@/overrides'
+import { APP_BASE } from '@/utils/base'
 
 const LayoutComponent = overrides.layout || (() => import('@/layout/MainLayout.vue'))
 const LoginComponent = overrides.loginView || (() => import('@/views/LoginView.vue'))
@@ -35,10 +36,16 @@ const staticRoutes: RouteRecordRaw[] = [
       },
     ],
   },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () => import('@/views/NotFoundView.vue'),
+    meta: { title: '页面不存在', i18nKey: 'layout.notFound' },
+  },
 ]
 
 export const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(APP_BASE),
   routes: staticRoutes,
 })
 
@@ -78,9 +85,6 @@ export function resetDynamicRoutes() {
     }
   }
   dynamicRouteNames.length = 0
-  if (router.hasRoute('NotFound')) {
-    router.removeRoute('NotFound')
-  }
   dynamicMounted = false
 }
 
@@ -107,14 +111,8 @@ router.beforeEach(async (to) => {
   }
   if (!dynamicMounted) {
     mountMenuRoutes(auth.menus)
-    router.addRoute({
-      path: '/:pathMatch(.*)*',
-      name: 'NotFound',
-      component: () => import('@/views/NotFoundView.vue'),
-      meta: { title: '页面不存在', i18nKey: 'layout.notFound' },
-    })
     dynamicMounted = true
-    return { path: to.fullPath, replace: true }
+    return { path: to.path, query: to.query, hash: to.hash, replace: true }
   }
   return true
 })

@@ -10,6 +10,8 @@ export default {
   log: 'Audit Logs',
   addMenu: 'Add Menu',
   editMenu: 'Edit Menu',
+  expandAll: 'Expand All',
+  collapseAll: 'Collapse All',
   addChild: 'Add Child',
   parentMenu: 'Parent Menu',
   name: 'Name',

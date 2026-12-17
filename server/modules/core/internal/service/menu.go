@@ -27,32 +27,10 @@ func (s *Service) GetUserMenuTree(ctx context.Context, userID uuid.UUID, isAdmin
 	if err := q.Find(&menus).Error; err != nil {
 		return nil, err
 	}
-
-	if len(s.k.Ext.MenuFilter.Items()) > 0 {
-		items := make([]ext.MenuItem, len(menus))
-		for i, m := range menus {
-			items[i] = ext.MenuItem{ID: m.ID, Module: m.Module, Perms: m.Perms}
-		}
-		var err error
-		for _, f := range s.k.Ext.MenuFilter.Items() {
-			items, err = f.Value(ctx, items)
-			if err != nil {
-				return nil, err
-			}
-		}
-		allowed := make(map[uuid.UUID]bool, len(items))
-		for _, it := range items {
-			allowed[it.ID] = true
-		}
-		filtered := menus[:0]
-		for _, m := range menus {
-			if allowed[m.ID] {
-				filtered = append(filtered, m)
-			}
-		}
-		menus = filtered
+	menus, err := s.applyMenuFilters(ctx, menus)
+	if err != nil {
+		return nil, err
 	}
-
 	return buildMenuTree(menus), nil
 }
 
@@ -61,7 +39,45 @@ func (s *Service) ListMenuTree(ctx context.Context) ([]*model.SysMenu, error) {
 	if err := pgdb.DB(ctx).Where("module IN ?", s.k.RegisteredModules()).Order("sort ASC, created_at ASC").Find(&menus).Error; err != nil {
 		return nil, err
 	}
+	menus, err := s.applyMenuFilters(ctx, menus)
+	if err != nil {
+		return nil, err
+	}
+	fillAuditNames(ctx, menus,
+		func(m *model.SysMenu) (*uuid.UUID, *uuid.UUID) { return m.CreatedBy, m.UpdatedBy },
+		func(m *model.SysMenu, created, updated string) {
+			m.CreatedByName = created
+			m.UpdatedByName = updated
+		})
 	return buildMenuTree(menus), nil
+}
+
+func (s *Service) applyMenuFilters(ctx context.Context, menus []model.SysMenu) ([]model.SysMenu, error) {
+	if len(s.k.Ext.MenuFilter.Items()) == 0 || len(menus) == 0 {
+		return menus, nil
+	}
+	items := make([]ext.MenuItem, len(menus))
+	for i, m := range menus {
+		items[i] = ext.MenuItem{ID: m.ID, Module: m.Module, Perms: m.Perms}
+	}
+	var err error
+	for _, f := range s.k.Ext.MenuFilter.Items() {
+		items, err = f.Value(ctx, items)
+		if err != nil {
+			return nil, err
+		}
+	}
+	allowed := make(map[uuid.UUID]bool, len(items))
+	for _, it := range items {
+		allowed[it.ID] = true
+	}
+	filtered := menus[:0]
+	for _, m := range menus {
+		if allowed[m.ID] {
+			filtered = append(filtered, m)
+		}
+	}
+	return filtered, nil
 }
 
 func buildMenuTree(menus []model.SysMenu) []*model.SysMenu {
