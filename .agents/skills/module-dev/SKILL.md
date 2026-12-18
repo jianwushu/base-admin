@@ -12,7 +12,7 @@ description: 在 base-admin 底座中新增业务模块的完整步骤、目录�
 ## 1. 后端步骤（`server/modules/<name>/`）
 
 1. **建表与种子 SQL（严禁 AutoMigrate）**
-   - `sql/schema.sql`：建表 DDL。主键 `uuid`，软删除唯一索引必须带 `WHERE deleted_at IS NULL`，**严禁出现 `tenant_id`**。
+   - `sql/schema.sql`：建表 DDL。主键 `uuid`，软删除唯一索引必须带 `WHERE deleted_at IS NULL`，**严禁出现 `tenant_id`**。**每个字段（含 `created_by`/`created_at`/`updated_by`/`updated_at`/`deleted_at`）都必须写 `COMMENT ON COLUMN` 备注**，枚举/状态列注明取值（如 `1启用 0停用`）；旧库 `ALTER TABLE ADD COLUMN IF NOT EXISTS` 的备注放在 `ALTER` 之后；`tenant_id` 由 `tenant_enable()` 自动补备注。
    - `sql/seed.sql`：向 `sys_menu` 写入菜单与按钮权限（`module = '<name>'`，`ON CONFLICT (id) DO NOTHING`），向 `sys_dict_type`/`sys_dict_data` 写入业务枚举字典。
    - `sql/tenant.sql`：需要按租户隔离的表调用 `SELECT tenant_enable('<table_name>');`，并将唯一索引改为 `(tenant_id, ...)`。
 2. **权限声明 `perms.go`**
