@@ -4,6 +4,7 @@ Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+.workbuddy-ai/
 *.swp
 *.swo
 *~
