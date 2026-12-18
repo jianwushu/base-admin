@@ -10,6 +10,7 @@
 | 新增/修改模块、扩展点、前端模块 | `docs/02-模块集成规范.md` |
 | 租户相关 | `docs/03-租户隔离设计.md` |
 | 认证、缓存、权限、数据、接口、日志、前端约定 | `docs/04-基础技术规范.md` |
+| AI Agent / MCP 接入 | `docs/05-AI与MCP接入设计.md` |
 | 新增业务模块的完整步骤 | `.agents/skills/module-dev/SKILL.md`（模块结构可参考 `server/modules/platform/message`，单实体小模块可参考 `server/modules/core/internal/notice`） |
 
 ## 核心规则（违反即视为错误）

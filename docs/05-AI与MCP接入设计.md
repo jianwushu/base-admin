@@ -25,7 +25,7 @@
 ```mermaid
 flowchart TB
     EXT["外部 Agent<br/>(Cursor / Claude / Antigravity / Dify)"] -->|"POST /mcp (Streamable HTTP)<br/>Bearer JWT / PAT"| MCP["modules/mcp（可选模块）<br/>协议层 + PAT 鉴权 + 风险拦截 + 限流 + 审计"]
-    INT["内置 Agent（未来扩展）<br/>前端 AI 助手 / 自动化工作流"] -->|"进程内直调 mcp/api.Executor<br/>复用当前用户 ctx"| MCP
+    INT["内置 Agent（进程内直调）<br/>前端 AI 助手 / 自动化工作流"] -->|"调用 mcp/api.Executor<br/>复用当前用户 ctx"| MCP
     MCP --> PIPE["统一执行管线<br/>Auth → Tenant DBScope → Authz Scope → Risk Check → OperLog"]
     PIPE --> REG["pkg/appkit/ext<br/>AgentTool / AgentResource 扩展点"]
     REG --> CORE["core 模块 Tool<br/>(用户/部门/字典/日志只读查询)"]
@@ -75,7 +75,7 @@ flowchart TB
 |---|---|---|
 | 只读 | `ext.RiskRead` | 有业务 `Perm` 即放行 |
 | 写入 | `ext.RiskWrite` | 需 PAT 显式开启 `allowWrite = true`（或内置 Agent 确认） |
-| 破坏性 | `ext.RiskDestructive` | 默认禁止外部 Agent 直接执行；接入 Phase 3 `workflow` 后可通过 `ApprovalGateway` 转为待人工确认的审批单 |
+| 破坏性 | `ext.RiskDestructive` | 默认禁止外部 Agent 直接执行；可通过 `ApprovalGateway` 接入人工审批流程（当前默认直审） |
 
 ### 4.2 业务模块注册示例
 
@@ -181,12 +181,3 @@ CREATE INDEX IF NOT EXISTS idx_mcp_token_user
   - `GET /openapi.json`：输出完整 OpenAPI 3.1 JSON；
   - `GET /docs`：内嵌轻量 API 文档预览页（默认仅 `server.mode == debug` 开启，`release` 模式关闭，避免生产暴露接口清单）。
 
----
-
-## 7. 实施路线
-
-| 阶段 | 内容 | 验收标准 |
-|---|---|---|
-| **Step 1（内核基础）** | `pkg/appkit/openapi`（JSON Schema 反射 + `/openapi.json` + `/docs`）+ `pkg/appkit/ext`（`AgentTool` / `AgentResource` 扩展点） | `debug` 模式可访问 `/openapi.json`；`SchemaOf[T]` 单测通过 |
-| **Step 2（MCP 模块）** | `server/modules/mcp/`（Streamable HTTP、PAT 管理与校验、风险分级、限流、审计、`mcp/api` 进程内执行器、SQL）+ `web/src/modules/mcp/`（令牌管理页） | 支持外部 MCP 客户端（如 Cursor / Antigravity）连接 `POST /mcp` 完成 `initialize` → `tools/list` → `tools/call` 闭环 |
-| **Step 3（样板与服务账号）** | `core` 禁止 `ext.isServiceAccount=true` 账号密码登录，并注册首批只读查询 Tool；`notice`（已并入 core）注册 `notice_list` / `notice_create` 样板 Tool | 普通角色权限、`DataScope`、PAT 只读收窄、操作日志审计全部验证通过 |

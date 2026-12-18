@@ -1,6 +1,6 @@
 ---
 name: module-dev
-description: 在 base-admin 底座中新增业务模块的完整步骤、目录约定与检查清单（以 notice 模块为标准样板）。
+description: 在 base-admin 底座中新增业务模块的完整步骤、目录约定与检查清单（以 platform/message 模块为标准样板）。
 ---
 
 # 新增业务模块指南（base-admin）
@@ -19,7 +19,7 @@ description: 在 base-admin 底座中新增业务模块的完整步骤、目录�
    - 集中声明 `authz.Perm` 变量，并实现 `Perms() []authz.Perm`。
    - 路由注册必须用 `r.Perm(PermXxx)` 引用变量，禁止手写字符串。
 3. **目录组织与代码分层**
-   - 小模块（1~2 个实体，如 `notice`）：扁平文件 `model.go` / `service.go` / `handler.go` + `locales/{zh-CN,en-US}.yaml`。
+   - 小模块（1~2 个实体，如 `platform/message`）：扁平文件 `model.go` / `service.go` / `handler.go` + `locales/{zh-CN,en-US}.yaml`。
    - 大模块（3 个及以上功能域，如 `core`）：采用 `api/` + `model/`（按实体拆文件）+ `internal/{service,handler}/`（按功能域拆文件，同包零循环依赖）+ `locales/{zh-CN,en-US}/<domain>.yaml`。
    - 模型嵌入 `pgdb.BaseModel`（应用侧 UUIDv7 + 审计字段 + 软删除）；多人并发编辑表加 `Version int` 乐观锁。
    - 数据库访问一律走 `pgdb.DB(ctx)`（多数据源显式用 `pgdb.DBOf` / `pgdb.Use`），事务用 `k.Tx.InTx(ctx, fn)`。
