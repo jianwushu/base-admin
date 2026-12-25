@@ -24,23 +24,53 @@ type Module struct {
 	notice   *notice.Module
 }
 
-func New() *Module { return &Module{} }
+func New() *Module { return &Module{svc: service.New(nil)} }
 
-// API 暴露用户目录只读契约，供 platform/message 等模块查询角色成员与外部推送身份。
-func (m *Module) API() coreapi.UserDirectory { return userDirectory{} }
+// AuthAPI 暴露 core 认证委托契约，供 tenant 等模块的独立登录入口复用核心登录流程。
+func (m *Module) AuthAPI() coreapi.AuthService { return m.svc }
 
-type userDirectory struct{}
+// API 暴露用户目录只读契约，供 platform/message 等模块查询角色成员、权限成员与外部推送身份。
+func (m *Module) API() coreapi.UserDirectory { return m.svc }
 
-func (userDirectory) ResolveRoleUsers(ctx context.Context, roleCodes []string) ([]uuid.UUID, error) {
-	return service.ResolveRoleUsers(ctx, roleCodes)
+// OrgAPI 暴露组织目录只读契约（用户/角色/部门/主管链），供 workflow 等模块解析审批人与选项。
+func (m *Module) OrgAPI() coreapi.OrgDirectory { return orgDirectory{} }
+
+type orgDirectory struct{}
+
+func (orgDirectory) ActiveUsersByIDs(ctx context.Context, ids []uuid.UUID) ([]coreapi.UserBrief, error) {
+	return service.ActiveUsersByIDs(ctx, ids)
 }
 
-func (userDirectory) UserIdentities(ctx context.Context, userIDs []uuid.UUID) ([]coreapi.UserIdentity, error) {
-	return service.UserIdentities(ctx, userIDs)
+func (orgDirectory) UserBriefByID(ctx context.Context, id uuid.UUID) (*coreapi.UserBrief, error) {
+	return service.UserBriefByID(ctx, id)
 }
 
-func (userDirectory) UserNames(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]string, error) {
-	return service.ResolveUserNamesByIDs(ctx, userIDs), nil
+func (orgDirectory) ListUserOptions(ctx context.Context, keyword string) ([]coreapi.UserBrief, error) {
+	return service.ListUserOptions(ctx, keyword)
+}
+
+func (orgDirectory) ListRoleOptions(ctx context.Context) ([]coreapi.RoleOption, error) {
+	return service.ListRoleOptions(ctx)
+}
+
+func (orgDirectory) UserIDsByRoleIDs(ctx context.Context, roleIDs []uuid.UUID) ([]uuid.UUID, error) {
+	return service.UserIDsByRoleIDs(ctx, roleIDs)
+}
+
+func (orgDirectory) ListDeptOptions(ctx context.Context) ([]coreapi.DeptBrief, error) {
+	return service.ListDeptOptions(ctx)
+}
+
+func (orgDirectory) DeptChain(ctx context.Context, deptID uuid.UUID) ([]coreapi.DeptBrief, error) {
+	return service.DeptChain(ctx, deptID)
+}
+
+func (orgDirectory) AdminUserIDs(ctx context.Context) ([]uuid.UUID, error) {
+	return service.AdminUserIDs(ctx)
+}
+
+func (orgDirectory) UserRoleIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	return service.UserRoleIDs(ctx, userID)
 }
 
 func (m *Module) Name() string { return "core" }
@@ -49,7 +79,11 @@ func (m *Module) Setup(k *boot.Kernel) error {
 	if err := k.I18n.Register(m.Name(), locales.FS); err != nil {
 		return err
 	}
-	m.svc = service.New(k)
+	if m.svc == nil {
+		m.svc = service.New(k)
+	} else {
+		m.svc.BindKernel(k)
+	}
 	m.h = handler.New(m.svc)
 	m.operSink = service.NewAsyncOperLogSink(k.DB, k.Logger, k.Ext.TenantRunner.Get)
 
@@ -157,6 +191,7 @@ func (m *Module) Routes(r *boot.Router) {
 	sys.PUT("/profile", r.OperLog("个人资料", httpx.OpUpdate), m.h.UpdateProfile)
 	sys.PUT("/profile/password", r.OperLog("修改密码", httpx.OpUpdate), m.h.ChangePassword)
 	sys.GET("/dict/data/by-code/:code", m.h.DictDataByCode)
+	sys.GET("/options", m.h.GetOptions)
 
 	users := sys.Group("/users")
 	users.GET("", r.Perm(PermUserList), m.h.ListUsers)

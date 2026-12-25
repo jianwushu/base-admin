@@ -114,13 +114,17 @@ func (s *Service) fillAuditNames(ctx context.Context, list []SysTenant, pkgList 
 	}
 }
 
-// ResolveIdentity 实现 ext.IdentityResolver：登录时根据租户编码或域名识别并校验租户。
+// ResolveIdentity 实现 ext.IdentityResolver：按登录入口识别并校验租户。
+// 平台专属入口固定解析为 PlatformTenantID；普通入口按域名或租户编码解析，且禁止登录平台租户。
 func (s *Service) ResolveIdentity(ctx context.Context, lc *ext.LoginContext) (context.Context, error) {
 	pCtx := s.runner.AsPlatform(ctx)
 	var t SysTenant
 	var err error
 
-	if s.cfg.LoginMode == "domain" {
+	entry, _ := coreapi.LoginEntryFromCtx(ctx)
+	if entry == coreapi.LoginEntryPlatform {
+		err = pgdb.DB(pCtx).Where("id = ?", PlatformTenantID).First(&t).Error
+	} else if s.cfg.LoginMode == "domain" {
 		rawHost, _ := lc.Extra["_host"].(string)
 		host := extractHost(rawHost)
 		if host == "" {
@@ -145,7 +149,7 @@ func (s *Service) ResolveIdentity(ctx context.Context, lc *ext.LoginContext) (co
 		}
 		return ctx, err
 	}
-	if err := checkTenantUsable(t.Status, t.ExpireAt); err != nil {
+	if err := checkTenantEntryAccess(entry, t.ID, t.Status, t.ExpireAt); err != nil {
 		return ctx, err
 	}
 
@@ -267,11 +271,18 @@ func (s *Service) ExtendMe(ctx context.Context, resp map[string]any) error {
 	if err != nil {
 		return nil
 	}
+	isPlatform := meta.ID == PlatformTenantID
 	resp["tenant"] = map[string]any{
 		"id":         meta.ID,
 		"code":       meta.Code,
 		"name":       meta.Name,
-		"isPlatform": meta.ID == PlatformTenantID,
+		"isPlatform": isPlatform,
+	}
+	// 前端据此决定默认登录页与登录入口（platform 入口仅由 tenant 模块注册）
+	if isPlatform {
+		resp["loginEntry"] = "platform"
+	} else {
+		resp["loginEntry"] = "default"
 	}
 	return nil
 }
@@ -331,6 +342,13 @@ func (s *Service) invalidateTenantMeta(ctx context.Context, tid uuid.UUID) {
 	}
 }
 
+func checkTenantEntryAccess(entry coreapi.LoginEntry, tenantID uuid.UUID, status int16, expireAt *time.Time) error {
+	if entry != coreapi.LoginEntryPlatform && tenantID == PlatformTenantID {
+		return httpx.UnauthorizedKey("tenant.platform_login_forbidden")
+	}
+	return checkTenantUsable(status, expireAt)
+}
+
 func checkTenantUsable(status int16, expireAt *time.Time) error {
 	if status != 1 {
 		return httpx.UnauthorizedKey("tenant.disabled")
@@ -361,13 +379,13 @@ type PublicTenantOption struct {
 	Name string `json:"name"`
 }
 
-// ListPublicTenants 返回登录页下拉框所需的启用中、未过期租户列表（仅暴露 code 与 name）。
+// ListPublicTenants 返回登录页下拉框所需的启用中、未过期普通租户列表（排除平台租户，仅暴露 code 与 name）。
 func (s *Service) ListPublicTenants(ctx context.Context) ([]PublicTenantOption, error) {
 	var list []PublicTenantOption
 	err := pgdb.DB(s.runner.AsPlatform(ctx)).
 		Model(&SysTenant{}).
 		Select("code, name").
-		Where("status = 1 AND (expire_at IS NULL OR expire_at > now())").
+		Where("id <> ? AND status = 1 AND (expire_at IS NULL OR expire_at > now())", PlatformTenantID).
 		Order("created_at ASC").
 		Scan(&list).Error
 	return list, err

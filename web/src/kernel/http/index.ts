@@ -1,7 +1,7 @@
 import axios, { type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { currentLocale, i18n } from '../i18n'
-import { APP_BASE, appPath, stripAppBase } from '@/utils/base'
+import { appPath, stripAppBase } from '@/utils/base'
 
 export interface ApiResponse<T = any> {
   code: number
@@ -12,6 +12,47 @@ export interface ApiResponse<T = any> {
 
 const ACCESS_KEY = 'ba_access_token'
 const REFRESH_KEY = 'ba_refresh_token'
+const LOGIN_ENTRY_KEY = 'ba_login_entry'
+
+export const DEFAULT_LOGIN_ENTRY = 'default'
+export const DEFAULT_LOGIN_PATH = '/login'
+
+/** 登录入口定义：由各模块（如 tenant 多租户平台入口）注册，内核不感知具体入口。 */
+export interface LoginEntryDef {
+  /** 登录页路由路径 */
+  path: string
+  /** 登录接口地址（相对 /api/v1），供 auth.loginByEntry 使用 */
+  loginUrl?: string
+  /** 视为登录类请求、401 时不触发刷新的 URL 片段 */
+  bypassUrls?: string[]
+}
+
+const loginEntryRegistry = new Map<string, LoginEntryDef>()
+
+/** 注册一个登录入口（模块 setup 阶段调用；未注册任何入口时仅默认 /login）。 */
+export function registerLoginEntry(key: string, def: LoginEntryDef) {
+  loginEntryRegistry.set(key, def)
+}
+
+export function getLoginEntry(): string {
+  return localStorage.getItem(LOGIN_ENTRY_KEY) || DEFAULT_LOGIN_ENTRY
+}
+
+export function setLoginEntry(entry: string) {
+  localStorage.setItem(LOGIN_ENTRY_KEY, entry)
+}
+
+export function clearLoginEntry() {
+  localStorage.removeItem(LOGIN_ENTRY_KEY)
+}
+
+export function getLoginEntryDef(key = getLoginEntry()): LoginEntryDef | undefined {
+  return loginEntryRegistry.get(key)
+}
+
+export function resolveLoginPath(): string {
+  return getLoginEntryDef()?.path || DEFAULT_LOGIN_PATH
+}
 
 export function getAccessToken(): string {
   return localStorage.getItem(ACCESS_KEY) || ''
@@ -51,7 +92,14 @@ let redirectingToLogin = false
 
 function isAuthBypassUrl(url?: string): boolean {
   const u = String(url || '')
-  return u.includes('/system/auth/login') || u.includes('/system/auth/refresh') || u.includes('/system/auth/captcha')
+  if (u.includes('/system/auth/login') || u.includes('/system/auth/refresh') || u.includes('/system/auth/captcha')) {
+    return true
+  }
+  for (const def of loginEntryRegistry.values()) {
+    if (def.loginUrl && u.includes(def.loginUrl)) return true
+    if (def.bypassUrls?.some((s) => !!s && u.includes(s))) return true
+  }
+  return false
 }
 
 async function doRefresh(): Promise<string | null> {
@@ -110,7 +158,7 @@ http.interceptors.response.use(
         return http(original)
       }
       clearTokens()
-      const loginPath = appPath('/login')
+      const loginPath = appPath(resolveLoginPath())
       if (window.location.pathname !== loginPath && !redirectingToLogin) {
         redirectingToLogin = true
         const redirect = encodeURIComponent(stripAppBase(window.location.pathname) + window.location.search)

@@ -9,7 +9,6 @@ export default {
   nickname: '昵称',
   dept: '部门',
   deptTree: '部门',
-  allDepts: '全部部门',
   deptFilterPlaceholder: '搜索部门',
   belongDept: '归属部门',
   phone: '手机号',

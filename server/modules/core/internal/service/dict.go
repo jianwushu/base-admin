@@ -29,11 +29,17 @@ func (s *Service) ListDictTypes(ctx context.Context, keyword string) ([]model.Sy
 }
 
 func (s *Service) CreateDictType(ctx context.Context, dt *model.SysDictType) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.dict.forbidden"); err != nil {
+		return err
+	}
 	dt.Code = strings.TrimSpace(dt.Code)
 	return pgdb.DB(ctx).Create(dt).Error
 }
 
 func (s *Service) UpdateDictType(ctx context.Context, id uuid.UUID, dt *model.SysDictType) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.dict.forbidden"); err != nil {
+		return err
+	}
 	return s.k.Tx.InTx(ctx, func(txCtx context.Context) error {
 		var old model.SysDictType
 		if err := pgdb.DB(txCtx).Where("id = ?", id).First(&old).Error; err != nil {
@@ -56,6 +62,9 @@ func (s *Service) UpdateDictType(ctx context.Context, id uuid.UUID, dt *model.Sy
 }
 
 func (s *Service) DeleteDictType(ctx context.Context, id uuid.UUID) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.dict.forbidden"); err != nil {
+		return err
+	}
 	var old model.SysDictType
 	if err := pgdb.DB(ctx).Where("id = ?", id).First(&old).Error; err != nil {
 		return err
@@ -89,6 +98,9 @@ func (s *Service) ListDictData(ctx context.Context, dictCode string, onlyEnabled
 }
 
 func (s *Service) CreateDictData(ctx context.Context, dd *model.SysDictData) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.dict.forbidden"); err != nil {
+		return err
+	}
 	if dd.LabelI18n == nil {
 		dd.LabelI18n = model.I18nMap{}
 	}
@@ -96,6 +108,9 @@ func (s *Service) CreateDictData(ctx context.Context, dd *model.SysDictData) err
 }
 
 func (s *Service) UpdateDictData(ctx context.Context, id uuid.UUID, dd *model.SysDictData) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.dict.forbidden"); err != nil {
+		return err
+	}
 	if dd.LabelI18n == nil {
 		dd.LabelI18n = model.I18nMap{}
 	}
@@ -111,5 +126,8 @@ func (s *Service) UpdateDictData(ctx context.Context, id uuid.UUID, dd *model.Sy
 }
 
 func (s *Service) DeleteDictData(ctx context.Context, id uuid.UUID) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.dict.forbidden"); err != nil {
+		return err
+	}
 	return pgdb.DB(ctx).Where("id = ?", id).Delete(&model.SysDictData{}).Error
 }

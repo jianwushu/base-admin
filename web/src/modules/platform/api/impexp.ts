@@ -83,12 +83,15 @@ export async function downloadTemplate(provider: string, fallbackName?: string):
 export function previewImport(
   provider: string,
   file: File,
-  opts?: { mode?: string; dedupByExtNo?: boolean },
+  opts?: { mode?: string; dedupByExtNo?: boolean; extra?: Record<string, any> },
 ): Promise<PreviewResponse> {
   const fd = new FormData()
   fd.append('file', file)
   if (opts?.mode) fd.append('mode', opts.mode)
   if (opts?.dedupByExtNo) fd.append('dedupByExtNo', 'true')
+  if (opts?.extra && Object.keys(opts.extra).length > 0) {
+    fd.append('extra', JSON.stringify(opts.extra))
+  }
   return request<PreviewResponse>({
     url: `/impexp/import/${encodeURIComponent(provider)}/preview`,
     method: 'POST',
@@ -105,6 +108,7 @@ export function commitImport(
     origName?: string
     mode: 'atomic' | 'partial'
     dedupByExtNo: boolean
+    extra?: Record<string, any>
   },
 ): Promise<CommitResponse> {
   if (payload.file) {
@@ -113,6 +117,9 @@ export function commitImport(
     fd.append('mode', payload.mode)
     fd.append('dedupByExtNo', payload.dedupByExtNo ? 'true' : 'false')
     if (payload.fileId) fd.append('fileId', payload.fileId)
+    if (payload.extra && Object.keys(payload.extra).length > 0) {
+      fd.append('extra', JSON.stringify(payload.extra))
+    }
     return request<CommitResponse>({
       url: `/impexp/import/${encodeURIComponent(provider)}/commit`,
       method: 'POST',
@@ -128,6 +135,7 @@ export function commitImport(
       origName: payload.origName,
       mode: payload.mode,
       dedupByExtNo: payload.dedupByExtNo,
+      extra: payload.extra,
     },
     timeout: 120000,
   })

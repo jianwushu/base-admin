@@ -555,6 +555,14 @@ func (s *Service) Export(ctx context.Context, providerKey string, query map[stri
 
 	permCheck := permChecker(ctx)
 	fileName := fmt.Sprintf("%s_%s.xlsx", p.Key(), time.Now().Format("20060102_150405"))
+	if fp, ok := p.(erpimpexp.ExportFileNameProvider); ok {
+		if custom := sanitizeExportFileName(fp.ExportFileName(ctx, query)); custom != "" {
+			if !strings.HasSuffix(strings.ToLower(custom), ".xlsx") {
+				custom += ".xlsx"
+			}
+			fileName = custom
+		}
+	}
 	jobID := pgdb.NewID()
 
 	if forceAsync {
@@ -775,6 +783,19 @@ func copySummary(in map[string]any) JSONMap {
 		out[k] = v
 	}
 	return out
+}
+
+func sanitizeExportFileName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	replacer := strings.NewReplacer(
+		"/", "_", "\\", "_", ":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_", "\r", "", "\n", "",
+	)
+	cleaned := strings.TrimSpace(replacer.Replace(name))
+	cleaned = strings.Trim(cleaned, ". ")
+	return cleaned
 }
 
 func mergeSummary(base JSONMap, extra map[string]any, totalDocs int) JSONMap {

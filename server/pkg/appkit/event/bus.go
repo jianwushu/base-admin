@@ -78,6 +78,17 @@ func WithAfterCommit(ctx context.Context) (context.Context, func() []pendingEven
 	}
 }
 
+// PublishAfterCommit 在事务中调用时暂存，事务提交后自动派发；非事务中立即派发。
+func (b *Bus) PublishAfterCommit(ctx context.Context, topic string, payload any) {
+	if h, ok := ctx.Value(afterCommitKey{}).(*afterCommitHolder); ok && h != nil {
+		h.mu.Lock()
+		h.events = append(h.events, pendingEvent{topic: topic, payload: payload})
+		h.mu.Unlock()
+		return
+	}
+	b.Publish(ctx, topic, payload)
+}
+
 // Flush 由 TxManager 在 Commit 成功后调用。
 func (b *Bus) Flush(ctx context.Context, evs []pendingEvent) {
 	for _, ev := range evs {

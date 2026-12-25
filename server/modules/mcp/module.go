@@ -50,11 +50,10 @@ func (m *Module) Setup(k *boot.Kernel) error {
 	m.h = newHandler(m.svc)
 
 	k.Ext.Capability.Add(m.Name(), func() map[string]any {
+		// 按 owner 聚合后前端读取 config.mcp.endpoint，此处返回扁平结构避免双重嵌套。
 		return map[string]any{
-			"mcp": map[string]any{
-				"endpoint": m.svc.PublicEndpoint(),
-				"protocol": mcpProtocolVersion,
-			},
+			"endpoint": m.svc.PublicEndpoint(),
+			"protocol": mcpProtocolVersion,
 		}
 	})
 	return nil

@@ -47,6 +47,15 @@ export default {
     logoutConfirm: '确定要退出登录吗？',
     welcome: '欢迎回来，{name}',
     loadedModules: '当前已装配模块：',
+    tabs: {
+      refresh: '刷新当前页',
+      closeCurrent: '关闭当前',
+      closeLeft: '关闭左侧',
+      closeRight: '关闭右侧',
+      closeOthers: '关闭其他',
+      closeAll: '关闭全部',
+      actions: '标签页操作',
+    },
   },
   login: {
     title: '登录',

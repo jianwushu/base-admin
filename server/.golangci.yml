@@ -16,17 +16,14 @@ linters:
           deny:
             - pkg: "base-admin/modules"
               desc: "框架内核 pkg/appkit 禁止 import 任何业务模块"
-        module_boundary_notice:
+        module_boundary_no_core_internal:
           files:
-            - "**/modules/notice/**/*.go"
+            - "**/modules/platform/**/*.go"
+            - "**/modules/mcp/**/*.go"
+            - "**/modules/tenant/**/*.go"
+            - "**/modules/scheduler/**/*.go"
           deny:
             - pkg: "base-admin/modules/core/internal"
               desc: "模块间禁止 import 对方 internal 包"
             - pkg: "base-admin/modules/core/model"
               desc: "模块间禁止直接引用对方 model，请通过 api 子包交互"
-        module_boundary_core:
-          files:
-            - "**/modules/core/**/*.go"
-          deny:
-            - pkg: "base-admin/modules/notice"
-              desc: "core 模块禁止反向依赖业务模块"

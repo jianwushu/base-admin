@@ -9,9 +9,17 @@ import { useDict } from '@/kernel/composables/useDict'
 import { useTable } from '@/kernel/composables/useTable'
 import { resolveDictLabel } from '@/kernel/i18n'
 import { AuditColumns, ListPageLayout, useColumnConfig, type ColumnDef } from '@/kit'
-import { createUser, deleteUser, listUsers, resetUserPwd, updateUser, type SysUser } from '../../api/user'
-import { listDepts, type SysDept } from '../../api/dept'
-import { listRoles, type SysRole } from '../../api/role'
+import {
+  createUser,
+  deleteUser,
+  getSystemOptions,
+  listUsers,
+  resetUserPwd,
+  updateUser,
+  type RoleOption,
+  type SysDept,
+  type SysUser,
+} from '@/modules/system/api'
 
 const { t } = useI18n()
 const statusDict = useDict('sys_common_status')
@@ -42,16 +50,11 @@ const {
 } = useColumnConfig('system.user.list', listColumnDefs)
 
 const depts = ref<SysDept[]>([])
-const roles = ref<SysRole[]>([])
+const roles = ref<RoleOption[]>([])
 
 // ---------- 左侧部门树 ----------
-const ALL_DEPT_ID = '__all__'
 const deptTreeRef = ref<any>(null)
 const deptFilter = ref('')
-
-const deptTreeData = computed(() => [
-  { id: ALL_DEPT_ID, name: t('system.user.allDepts'), children: depts.value },
-])
 
 function filterDeptNode(value: string, data: { name?: string }) {
   if (!value) return true
@@ -63,14 +66,17 @@ watch(deptFilter, (val) => {
 })
 
 function onDeptClick(node: { id: string }) {
-  query.deptId = node.id === ALL_DEPT_ID ? '' : node.id
+  // 不选部门即全部用户；再次点击已选部门则取消筛选
+  const next = query.deptId === node.id ? '' : node.id
+  query.deptId = next
+  if (!next) deptTreeRef.value?.setCurrentKey(null)
   search()
 }
 
 function onReset() {
   reset()
   deptFilter.value = ''
-  deptTreeRef.value?.setCurrentKey(ALL_DEPT_ID)
+  deptTreeRef.value?.setCurrentKey(null)
 }
 
 const dialogVisible = ref(false)
@@ -93,11 +99,11 @@ const form = reactive({
 })
 
 async function loadMeta() {
-  const [d, r] = await Promise.all([listDepts().catch(() => []), listRoles().catch(() => [])])
-  depts.value = d || []
-  roles.value = r || []
+  const opts = await getSystemOptions().catch(() => ({ depts: [], roles: [], menus: [] }))
+  depts.value = opts.depts || []
+  roles.value = opts.roles || []
   await nextTick()
-  deptTreeRef.value?.setCurrentKey(ALL_DEPT_ID)
+  deptTreeRef.value?.setCurrentKey(null)
 }
 
 function openCreate() {
@@ -208,12 +214,11 @@ onMounted(() => {
       <div class="ba-dept-tree-body">
         <el-tree
           ref="deptTreeRef"
-          :data="deptTreeData"
+          :data="depts"
           node-key="id"
           :props="{ label: 'name', children: 'children' }"
           :filter-node-method="filterDeptNode"
           :expand-on-click-node="false"
-          :current-node-key="ALL_DEPT_ID"
           highlight-current
           default-expand-all
           @node-click="onDeptClick"

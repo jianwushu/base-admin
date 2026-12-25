@@ -75,6 +75,12 @@ type ExportColumnProvider interface {
 	ExportColumns() []ColumnDef
 }
 
+// ExportFileNameProvider 可选扩展接口：当导出文件名需要根据查询参数动态生成（如按单张价目表名称命名）时实现；
+// 返回空字符串时回退为默认文件名。
+type ExportFileNameProvider interface {
+	ExportFileName(ctx context.Context, query map[string]any) string
+}
+
 // Registry 导入导出提供者注册中心接口。
 type Registry interface {
 	RegisterProvider(p Provider)

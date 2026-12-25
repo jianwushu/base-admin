@@ -6,6 +6,7 @@ import (
 	"base-admin/modules/platform"
 	"base-admin/modules/scheduler"
 	"base-admin/modules/tenant"
+	"base-admin/modules/workflow"
 	"base-admin/pkg/appkit/boot"
 )
 
@@ -15,14 +16,15 @@ import (
 // 通知公告（notice）已并入 core。
 func All() []boot.Module {
 	coreMod := core.New()
+	platformMod := platform.New(coreMod.API())
 	return []boot.Module{
 		coreMod,
-		platform.New(coreMod.API()),
+		platformMod,
 		mcp.New(coreMod.API()),
-		tenant.New(coreMod.API()),
+		tenant.New(coreMod.API()).WithAuthAPI(coreMod.AuthAPI()),
+		workflow.New(coreMod.OrgAPI(), platformMod.Sender()),
 		scheduler.New(coreMod.API()),
 		// 后续可选模块：
-		// workflow.New(),
 		// monitor.New(),
 	}
 }

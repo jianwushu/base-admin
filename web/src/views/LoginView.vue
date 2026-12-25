@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/kernel/http'
+import { resetDynamicRoutes } from '@/kernel/router'
 import { useAuthStore } from '@/kernel/stores/auth'
 import { currentLocale, LOCALE_LABELS, setLocale, supportedLocales } from '@/kernel/i18n'
 import SlotMount from '@/kernel/components/SlotMount.vue'
@@ -27,9 +28,11 @@ const form = reactive({
 
 async function loadCaptcha() {
   try {
+    const tenantCode = String(form.extra?.tenantCode || '').trim()
     const res = await request<{ enabled: boolean; captchaId?: string; image?: string }>({
       url: '/system/auth/captcha',
       method: 'GET',
+      params: tenantCode ? { tenantCode } : undefined,
     })
     captchaEnabled.value = !!res?.enabled
     form.captchaId = res?.captchaId || ''
@@ -41,6 +44,14 @@ async function loadCaptcha() {
   }
 }
 
+// 租户选择变化后按租户配置刷新验证码开关
+watch(
+  () => form.extra?.tenantCode,
+  () => {
+    void loadCaptcha()
+  },
+)
+
 async function onSubmit() {
   if (!form.username || !form.password) return
   loading.value = true
@@ -49,6 +60,7 @@ async function onSubmit() {
     const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
     const normalized = rawRedirect ? stripAppBase(rawRedirect) : ''
     const redirect = normalized.startsWith('/') && !normalized.startsWith('//') ? normalized : '/dashboard'
+    resetDynamicRoutes()
     router.replace(redirect)
   } catch {
     if (captchaEnabled.value) {

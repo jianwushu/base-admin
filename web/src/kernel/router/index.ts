@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { clearTokens, getAccessToken } from '../http'
+import { getAccessToken, resolveLoginPath } from '../http'
 import { resolveView } from '../module'
 import { useAuthStore, type MenuNode } from '../stores/auth'
 import { overrides } from '@/overrides'
@@ -92,10 +92,25 @@ router.beforeEach(async (to) => {
   const token = getAccessToken()
   if (to.meta.public) {
     if (token && to.path === '/login') return '/dashboard'
+    // 模块注册的独立登录入口（meta.loginEntry）：已登录且入口一致时直接进首页
+    const entry = to.meta.loginEntry as string | undefined
+    if (token && entry) {
+      const auth = useAuthStore()
+      if (!auth.loaded) {
+        try {
+          await auth.fetchMe()
+        } catch {
+          auth.clearSession()
+          resetDynamicRoutes()
+          return true
+        }
+      }
+      if (auth.loginEntry === entry) return '/dashboard'
+    }
     return true
   }
   if (!token) {
-    return { path: '/login', query: { redirect: to.fullPath } }
+    return { path: resolveLoginPath(), query: { redirect: to.fullPath } }
   }
 
   const auth = useAuthStore()
@@ -103,10 +118,10 @@ router.beforeEach(async (to) => {
     try {
       await auth.fetchMe()
     } catch {
-      clearTokens()
-      auth.loaded = false
+      const loginPath = resolveLoginPath()
+      auth.clearSession()
       resetDynamicRoutes()
-      return { path: '/login', query: { redirect: to.fullPath } }
+      return { path: loginPath, query: { redirect: to.fullPath } }
     }
   }
   if (!dynamicMounted) {

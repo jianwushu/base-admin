@@ -10,6 +10,12 @@ export default {
     selectLabel: 'Tenant',
     selectPlaceholder: 'Select a tenant',
   },
+  platformLogin: {
+    title: 'Platform Sign In',
+    badge: 'Platform Console',
+    subtitle: 'Dedicated sign-in entry for multi-tenant operations and platform settings',
+    submit: 'Sign in to Platform Console',
+  },
   list: {
     keyword: 'Keyword',
     keywordPlaceholder: 'Code / Name / Domain',

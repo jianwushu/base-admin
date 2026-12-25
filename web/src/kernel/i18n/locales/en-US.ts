@@ -47,6 +47,15 @@ export default {
     logoutConfirm: 'Are you sure you want to sign out?',
     welcome: 'Welcome back, {name}',
     loadedModules: 'Loaded modules:',
+    tabs: {
+      refresh: 'Refresh',
+      closeCurrent: 'Close Tab',
+      closeLeft: 'Close Left',
+      closeRight: 'Close Right',
+      closeOthers: 'Close Others',
+      closeAll: 'Close All',
+      actions: 'Tab Actions',
+    },
   },
   login: {
     title: 'Sign In',

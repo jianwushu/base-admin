@@ -30,6 +30,15 @@ VALUES
   ('00000000-0000-7000-8000-000000000703', '00000000-0000-7000-8000-000000000702', 'platform', 'B', '推送渠道管理', '',                   '',         '',                 'message:channel:manage', '',         1, true, 1)
 ON CONFLICT (id) DO NOTHING;
 
+
+-- 为平台内置「基础用户 (user)」默认授予站内消息收件箱（不包含附件管理与推送渠道）
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT '01900000-0000-7000-8000-000000000011'::uuid, m.id
+FROM sys_menu m
+WHERE m.id IN ('00000000-0000-7000-8000-000000000700', '00000000-0000-7000-8000-000000000701')
+  AND EXISTS (SELECT 1 FROM sys_role WHERE id = '01900000-0000-7000-8000-000000000011')
+ON CONFLICT (role_id, menu_id) DO NOTHING;
+
 -- 4. impexp：已下线独立「导入导出」页面，清理旧菜单与角色授权
 DELETE FROM sys_role_menu WHERE menu_id = '00000000-0000-7000-8000-000000000900';
 DELETE FROM sys_menu WHERE id = '00000000-0000-7000-8000-000000000900';

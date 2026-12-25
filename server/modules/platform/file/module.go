@@ -2,6 +2,7 @@ package file
 
 import (
 	"context"
+	"time"
 
 	coreapi "base-admin/modules/core/api"
 	fileapi "base-admin/modules/platform/api"
@@ -74,11 +75,12 @@ func (m *Module) Setup(k *boot.Kernel) error {
 	k.Ext.JobRegistry.Add(m.Name(), ext.Job{
 		Key:         "file.temp.cleanup",
 		Name:        "清理过期与未绑定临时附件",
+		Description: "清理当前租户下超过 24 小时未绑定的临时附件及已过期的文件",
 		DefaultCron: "0 4 * * *",
-		Run: func(ctx context.Context) error {
-			return k.Ext.TenantRunner.Get().Each(ctx, func(tctx context.Context) error {
-				return m.svc.CleanupExpired(tctx)
-			})
+		Timeout:     10 * time.Minute,
+		Run: func(ctx context.Context, _ map[string]any) error {
+			// 调度器已按租户分别调度并绑定租户上下文，此处直接清理当前租户即可。
+			return m.svc.CleanupExpired(ctx)
 		},
 	})
 	m.registerMCPTools(k)

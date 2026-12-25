@@ -9,7 +9,6 @@ export default {
   nickname: 'Nickname',
   dept: 'Department',
   deptTree: 'Departments',
-  allDepts: 'All Departments',
   deptFilterPlaceholder: 'Search department',
   belongDept: 'Department',
   phone: 'Phone',

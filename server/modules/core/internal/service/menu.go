@@ -102,6 +102,9 @@ func buildMenuTree(menus []model.SysMenu) []*model.SysMenu {
 }
 
 func (s *Service) CreateMenu(ctx context.Context, m *model.SysMenu) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.menu.forbidden"); err != nil {
+		return err
+	}
 	if m.Module == "" {
 		m.Module = "core"
 	} else {
@@ -120,6 +123,9 @@ func (s *Service) CreateMenu(ctx context.Context, m *model.SysMenu) error {
 }
 
 func (s *Service) UpdateMenu(ctx context.Context, id uuid.UUID, m *model.SysMenu) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.menu.forbidden"); err != nil {
+		return err
+	}
 	if m.ParentID != nil && *m.ParentID == id {
 		return httpx.BadRequestKey("core.menu.parent_self")
 	}
@@ -161,6 +167,9 @@ func (s *Service) UpdateMenu(ctx context.Context, id uuid.UUID, m *model.SysMenu
 }
 
 func (s *Service) DeleteMenu(ctx context.Context, id uuid.UUID) error {
+	if err := s.ensureGlobalAdminWrite(ctx, "core.menu.forbidden"); err != nil {
+		return err
+	}
 	var childCnt int64
 	if err := pgdb.DB(ctx).Model(&model.SysMenu{}).Where("parent_id = ?", id).Count(&childCnt).Error; err != nil {
 		return err

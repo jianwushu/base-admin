@@ -1,6 +1,7 @@
 package impexp
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -50,6 +51,7 @@ func (h *handler) previewImport(c *gin.Context) {
 		DryRun:       true,
 		Mode:         strings.TrimSpace(c.PostForm("mode")),
 		DedupByExtNo: parseBoolFlag(c.PostForm("dedupByExtNo")),
+		Extra:        parseExtraJSON(c.PostForm("extra")),
 	}
 	res, err := h.svc.PreviewImport(c.Request.Context(), providerKey, origName, fileBytes, opts)
 	if err != nil {
@@ -92,6 +94,7 @@ func (h *handler) commitImport(c *gin.Context) {
 		}
 		mode = strings.TrimSpace(c.PostForm("mode"))
 		dedupByExtNo = parseBoolFlag(c.PostForm("dedupByExtNo"))
+		extra = parseExtraJSON(c.PostForm("extra"))
 		if n := strings.TrimSpace(c.PostForm("origName")); n != "" && origName == "" {
 			origName = n
 		}
@@ -121,16 +124,16 @@ func (h *handler) commitImport(c *gin.Context) {
 		extra = body.Extra
 	}
 
-	// 同时提交上传文件与 fileId 时以上传文件为准，避免字节内容与任务记录的文件 ID 错配。
-	if len(fileBytes) > 0 {
-		fileID = nil
-	}
-
 	if qMode := strings.TrimSpace(c.Query("mode")); mode == "" && qMode != "" {
 		mode = qMode
 	}
 	if qDedup := strings.TrimSpace(c.Query("dedupByExtNo")); !dedupByExtNo && qDedup != "" {
 		dedupByExtNo = parseBoolFlag(qDedup)
+	}
+
+	// 同时提交上传文件与 fileId 时以上传文件为准，避免字节内容与任务记录的文件 ID 错配。
+	if len(fileBytes) > 0 {
+		fileID = nil
 	}
 
 	opts := erpimpexp.ImportOpts{
@@ -231,4 +234,16 @@ func parseBoolFlag(v string) bool {
 	}
 	b, _ := strconv.ParseBool(v)
 	return b
+}
+
+func parseExtraJSON(raw string) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil
+	}
+	return m
 }

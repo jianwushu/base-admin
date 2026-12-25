@@ -26,9 +26,11 @@ import (
 )
 
 const (
-	patPrefix      = "ba_pat_"
-	rateLimitKey   = "mcp:rl:"
-	defaultRLLimit = 60
+	patPrefix         = "ba_pat_"
+	rateLimitKey      = "mcp:rl:"
+	patTenantCacheKey = "mcp:pat:"
+	patTenantCacheTTL = time.Hour
+	defaultRLLimit    = 60
 )
 
 type Config struct {
@@ -163,6 +165,17 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenReq, allowOthe
 	targetUserID := me.UserID
 	if allowOtherUser && req.UserID != nil && *req.UserID != uuid.Nil {
 		targetUserID = *req.UserID
+	}
+	if targetUserID != me.UserID {
+		sc, ok := authz.FromCtx(ctx)
+		if !ok || sc == nil || !sc.IsAdmin {
+			return nil, httpx.ForbiddenKey("mcp.forbidden_manage_other")
+		}
+		if loader := s.k.PrincipalLoader(); loader != nil {
+			if _, err := loader.LoadPrincipal(ctx, targetUserID); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	rawRand, err := auth.NewOpaqueToken(32)
@@ -413,11 +426,43 @@ func (s *Service) authenticatePAT(ctx context.Context, plain string) (context.Co
 // findPAT 跨租户按 token_hash 查找 PAT；token_hash 在租户内唯一。
 // 返回 nil 表示未找到（或所属租户已停用/过期）。
 func (s *Service) findPAT(ctx context.Context, hash string) (*McpToken, uuid.UUID, error) {
+	runner := s.k.Ext.TenantRunner.Get()
+	lookupInTenant := func(tid uuid.UUID) (*McpToken, error) {
+		var tok McpToken
+		err := runner.With(ctx, tid, func(tctx context.Context) error {
+			return pgdb.DB(tctx).Where("token_hash = ?", hash).First(&tok).Error
+		})
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &tok, nil
+	}
+
+	// 1. 优先命中 hash -> tenantID 缓存，避免每次 PAT 认证都全租户扫描。
+	if s.k.Cache != nil {
+		if raw, err := s.k.Cache.Get(ctx, patTenantCacheKey+hash); err == nil {
+			if tid, parseErr := uuid.Parse(raw); parseErr == nil && tid != uuid.Nil {
+				tok, qErr := lookupInTenant(tid)
+				if qErr == nil && tok != nil {
+					return tok, tid, nil
+				}
+				if qErr != nil {
+					return nil, uuid.Nil, qErr
+				}
+				_ = s.k.Cache.Del(ctx, patTenantCacheKey+hash)
+			}
+		}
+	}
+
+	// 2. 未命中缓存：遍历启用租户查找；单个租户查询异常只记录日志，不阻断其他租户认证。
 	var (
 		found    *McpToken
 		tenantID uuid.UUID
 	)
-	err := s.k.Ext.TenantRunner.Get().Each(ctx, func(tctx context.Context) error {
+	scanErr := runner.Each(ctx, func(tctx context.Context) error {
 		if found != nil {
 			return nil
 		}
@@ -427,21 +472,27 @@ func (s *Service) findPAT(ctx context.Context, hash string) (*McpToken, uuid.UUI
 			return nil
 		}
 		if qErr != nil {
-			return qErr
+			if s.k.Logger != nil {
+				s.k.Logger.Warn("mcp: find PAT in tenant failed", zap.Error(qErr))
+			}
+			return nil
 		}
 		tid, ok := appkitTenant.IDFromCtx(tctx)
 		if !ok {
-			return httpx.Internal("tenant runner missing tenant id in context", nil)
+			return nil
 		}
 		found = &tok
 		tenantID = tid
 		return nil
 	})
-	if err != nil {
-		return nil, uuid.Nil, err
+	if scanErr != nil {
+		return nil, uuid.Nil, scanErr
 	}
 	if found == nil {
 		return nil, uuid.Nil, nil
+	}
+	if s.k.Cache != nil && tenantID != uuid.Nil {
+		_ = s.k.Cache.Set(ctx, patTenantCacheKey+hash, tenantID.String(), patTenantCacheTTL)
 	}
 	return found, tenantID, nil
 }

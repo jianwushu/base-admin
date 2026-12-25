@@ -2,6 +2,8 @@ server:
   addr: ":8080"
   mode: debug              # debug | release
   maxBodyMB: 32            # 单请求体上限（MB），需不小于附件/导入允许的最大文件大小（默认 20MB）
+  # 跨域来源白名单：留空仅允许同源；配置 ["*"] 放行任意来源（仅建议本地联调使用）
+  # corsOrigins: ["https://admin.example.com"]
 
 deploy: single             # single | cluster（cluster 必须配置 redis.addr）
 
@@ -43,6 +45,8 @@ log:
 #   publicEndpoint: "http://127.0.0.1:9010/mcp"  # 前端展示给外部 MCP 客户端的后端直连地址（绝对 URL）
 # scheduler:
 #   timezone: Asia/Shanghai
+#   autoProvision: all           # 启动/新建租户时自动补齐缺失任务实例：all（默认）| platform | off
+#   autoProvisionStatus: 0       # 自动创建实例的默认状态：1启用 0停用（默认 0）
 # tenant:
 #   login_mode: code       # code（默认）| domain
 #   default_code: ""       # 可选：code 模式未选择租户时的默认租户编码

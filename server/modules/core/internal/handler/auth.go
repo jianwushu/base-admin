@@ -1,13 +1,20 @@
 package handler
 
 import (
+	coreapi "base-admin/modules/core/api"
 	"base-admin/modules/core/internal/service"
 	"base-admin/pkg/appkit/httpx"
 	"github.com/gin-gonic/gin"
 )
 
 func (h *Handler) Captcha(c *gin.Context) {
-	res, err := h.svc.GenerateCaptcha(c.Request.Context())
+	ctx := h.svc.ResolveCaptchaContext(
+		c.Request.Context(),
+		c.Query("tenantCode"),
+		c.Request.Host,
+		c.Query("entry") == "platform",
+	)
+	res, err := h.svc.GenerateCaptcha(ctx)
 	if err != nil {
 		httpx.Fail(c, err)
 		return
@@ -21,7 +28,12 @@ func (h *Handler) Login(c *gin.Context) {
 		httpx.Fail(c, httpx.BadRequestKey("core.auth.credentials_required"))
 		return
 	}
-	pair, err := h.svc.Login(c.Request.Context(), req, c.ClientIP(), c.Request.UserAgent())
+	if req.Extra == nil {
+		req.Extra = make(map[string]any)
+	}
+	req.Extra["_host"] = c.Request.Host
+	ctx := coreapi.WithLoginEntry(c.Request.Context(), coreapi.LoginEntryTenant)
+	pair, err := h.svc.Login(ctx, req, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		httpx.Fail(c, err)
 		return

@@ -336,8 +336,31 @@ async function toggleStatus(row: McpToken) {
 }
 
 async function copyText(text: string) {
-  await navigator.clipboard.writeText(text)
-  ElMessage.success(t('mcp.copied'))
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.top = '-9999px'
+      ta.style.left = '-9999px'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      ta.setSelectionRange(0, text.length)
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      if (!ok) {
+        throw new Error('execCommand copy failed')
+      }
+    }
+    ElMessage.success(t('mcp.copied'))
+  } catch {
+    ElMessage.warning(t('mcp.copyFailed'))
+  }
 }
 
 onMounted(() => {
